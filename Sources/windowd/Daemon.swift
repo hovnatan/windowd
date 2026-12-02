@@ -295,26 +295,14 @@ final class Daemon {
 
   // MARK: requests
 
-  private struct Status: Encodable {
-    var pid: Int32
-    var trusted: Bool
-    var log: String
-    var apps: Int
-    var watched: Int
-    var windows: Int
-    var scansRunning: Int
-    var frontPid: Int32?
-    var currentId: UInt32?
-    var committed: [UInt32]
-  }
-
   private func handle(_ request: Wire.Request) -> Data {
     if case .status = request {
       return Wire.ok(
-        status: Status(
+        status: Wire.Status(
           pid: getpid(), trusted: trusted, log: log.path, apps: index.apps.count,
           watched: observers.count, windows: index.entries.count, scansRunning: scansRunning,
-          frontPid: frontPid, currentId: tracker.currentId, committed: tracker.committed))
+          frontPid: frontPid, dwellSeconds: tracker.dwellSeconds, currentId: tracker.currentId,
+          committed: tracker.committed))
     }
     guard trusted else {
       return Wire.failure(

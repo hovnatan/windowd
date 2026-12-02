@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 #
-# install.sh [--log-root <dir>] -- build windowd, sign it, and start it under
-# launchd (again):
+# install.sh [--dwell <seconds>] [--log-root <dir>] -- build windowd, sign it,
+# and start it under launchd (again):
 #
 #   swift build -c release
-#     -> ~/.local/libexec/windowd, signed as com.hovnatan.windowd
+#     -> ~/.local/bin/windowd, signed as com.hovnatan.windowd
 #     -> ~/Library/LaunchAgents/com.hovnatan.windowd.plist
-#     -> launchd starts it, now and at every login
+#     -> launchd runs `windowd serve`, now and at every login
 #
+# The one binary is the daemon and the command that asks it (`windowd list`,
+# `windowd status`: README.md), so with ~/.local/bin on PATH both are there.
+#
+#   --dwell <seconds>  how long a window keeps the focus before it counts as
+#                      used; without it 0, every focus counts (README.md)
 #   --log-root <dir>   where the daemon puts each run's log directory;
 #                      without it, ~/Library/Logs/windowd
+#
+# Both go into the launchd job as given: a later run without them goes back
+# to the defaults.
 #
 # Safe to re-run: it is how an edit of the sources goes live. The first run
 # on a machine ends with macOS asking for the Accessibility permission
@@ -37,15 +45,21 @@ fail() {
   exit 1
 }
 
+DWELL=0
 LOG_ROOT="$HOME/Library/Logs/windowd"
 while [ $# -gt 0 ]; do
   case $1 in
+    --dwell)
+      [ $# -ge 2 ] && [ -n "$2" ] || fail "--dwell needs seconds"
+      DWELL=$2
+      shift 2
+      ;;
     --log-root)
       [ $# -ge 2 ] && [ -n "$2" ] || fail "--log-root needs a directory"
       LOG_ROOT=$2
       shift 2
       ;;
-    *) fail "unknown argument \"$1\"; usage: $0 [--log-root <dir>]" ;;
+    *) fail "unknown argument \"$1\"; usage: $0 [--dwell <seconds>] [--log-root <dir>]" ;;
   esac
 done
 
@@ -53,7 +67,7 @@ done
 command -v swift >/dev/null || fail "swift is missing: install Xcode's command line tools (xcode-select --install)"
 
 LABEL=com.hovnatan.windowd
-BIN="$HOME/.local/libexec/windowd"
+BIN="$HOME/.local/bin/windowd"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 KEYCHAIN="$HOME/Library/Keychains/windowd-signing.keychain-db"
 KEYCHAIN_PASSWORD=windowd
@@ -118,6 +132,9 @@ cat >"$PLIST.new" <<PLIST
   <key>ProgramArguments</key>
   <array>
     <string>$BIN</string>
+    <string>serve</string>
+    <string>--dwell</string>
+    <string>$DWELL</string>
     <string>--log-root</string>
     <string>$LOG_ROOT</string>
   </array>

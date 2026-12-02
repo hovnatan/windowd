@@ -1,7 +1,6 @@
 import Foundation
 
-/// What goes over the message port between a client (home/.hammerspoon/
-/// windowd.lua) and the daemon. A request is a message id and, for `focus`,
+/// What goes over the message port between a client and the daemon. A request is a message id and, for `focus`,
 /// the window id in decimal as the message's bytes. Every reply is JSON:
 ///
 ///   list    {"ok":true,"windows":[{"id":19321,"title":"[vm/api]",
@@ -24,6 +23,22 @@ public enum Wire {
     public static let focusId: Int32 = 2
     public static let statusId: Int32 = 3
     public static let rescanId: Int32 = 4
+
+    public var messageId: Int32 {
+      switch self {
+      case .list: return Self.listId
+      case .focus: return Self.focusId
+      case .status: return Self.statusId
+      case .rescan: return Self.rescanId
+      }
+    }
+
+    public var body: Data {
+      if case .focus(let id) = self {
+        return Data(String(id).utf8)
+      }
+      return Data()
+    }
   }
 
   public struct ParseError: Error, Equatable, CustomStringConvertible {
@@ -68,35 +83,72 @@ public enum Wire {
     }
   }
 
-  private struct Reply<Payload: Encodable>: Encodable {
-    var ok: Bool
-    var error: String?
-    var windows: [Window]?
-    var status: Payload?
+  /// The daemon's state, as `status` gives it.
+  public struct Status: Codable, Equatable {
+    public var pid: Int32
+    /// Whether the Accessibility permission is held; nothing works without.
+    public var trusted: Bool
+    public var log: String
+    public var apps: Int
+    /// The apps whose new windows and focus changes are announced.
+    public var watched: Int
+    public var windows: Int
+    public var scansRunning: Int
+    public var frontPid: Int32?
+    public var dwellSeconds: Double
+    public var currentId: UInt32?
+    public var committed: [UInt32]
+
+    public init(
+      pid: Int32, trusted: Bool, log: String, apps: Int, watched: Int, windows: Int,
+      scansRunning: Int, frontPid: Int32?, dwellSeconds: Double, currentId: UInt32?,
+      committed: [UInt32]
+    ) {
+      self.pid = pid
+      self.trusted = trusted
+      self.log = log
+      self.apps = apps
+      self.watched = watched
+      self.windows = windows
+      self.scansRunning = scansRunning
+      self.frontPid = frontPid
+      self.dwellSeconds = dwellSeconds
+      self.currentId = currentId
+      self.committed = committed
+    }
   }
 
-  private struct None: Encodable {}
+  public struct Reply: Codable, Equatable {
+    public var ok: Bool
+    public var error: String?
+    public var windows: [Window]?
+    public var status: Status?
+  }
 
-  private static func encode<T: Encodable>(_ reply: T) -> Data {
+  private static func encode(_ reply: Reply) -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     // Only what cannot be JSON fails here (a NaN), and nothing sent is one.
     return try! encoder.encode(reply)
   }
 
+  public static func decode(_ data: Data) throws -> Reply {
+    try JSONDecoder().decode(Reply.self, from: data)
+  }
+
   public static func ok() -> Data {
-    encode(Reply<None>(ok: true))
+    encode(Reply(ok: true))
   }
 
   public static func ok(windows: [Window]) -> Data {
-    encode(Reply<None>(ok: true, windows: windows))
+    encode(Reply(ok: true, windows: windows))
   }
 
-  public static func ok<Status: Encodable>(status: Status) -> Data {
+  public static func ok(status: Status) -> Data {
     encode(Reply(ok: true, status: status))
   }
 
   public static func failure(_ message: String) -> Data {
-    encode(Reply<None>(ok: false, error: message))
+    encode(Reply(ok: false, error: message))
   }
 }

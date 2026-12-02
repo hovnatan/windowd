@@ -42,7 +42,7 @@ final class EventLog {
   }
 }
 
-let log = EventLog(name: "windowd", root: Options.logRoot)
+let log = EventLog(name: "windowd", root: ServeOptions.given.logRoot)
 
 /// What the daemon cannot go on from: logged, printed, and the exit status
 /// launchd records.

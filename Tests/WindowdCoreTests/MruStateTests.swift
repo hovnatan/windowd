@@ -4,7 +4,7 @@ import XCTest
 
 final class MruStateTests: XCTestCase {
   func testGlanceDoesNotDisplaceThePreviousWindow() {
-    var s = MruState(committed: [101, 102, 103])
+    var s = MruState(committed: [101, 102, 103], dwellSeconds: 2)
     XCTAssertEqual(s.onFocus(101, now: 10), .stop, "101 leads already")
 
     XCTAssertEqual(s.onFocus(104, now: 11.0), .start)
@@ -22,7 +22,7 @@ final class MruStateTests: XCTestCase {
   }
 
   func testGlanceAndReturnLeavesThePreviousWindow() {
-    var s = MruState(committed: [101, 102, 103])
+    var s = MruState(committed: [101, 102, 103], dwellSeconds: 2)
     XCTAssertEqual(s.onFocus(101, now: 10), .stop)
     XCTAssertEqual(s.onFocus(103, now: 11.0), .start)
     XCTAssertEqual(s.onFocus(101, now: 11.8), .stop, "back before 103 dwelled")
@@ -40,14 +40,14 @@ final class MruStateTests: XCTestCase {
   }
 
   func testRepeatedFocusOfTheTimedWindowIsANoop() {
-    var s = MruState(committed: [1])
+    var s = MruState(committed: [1], dwellSeconds: 2)
     XCTAssertEqual(s.onFocus(2, now: 100), .start)
     XCTAssertEqual(s.onFocus(2, now: 101), .noop)
     XCTAssertTrue(s.commitDwell(2, now: 102), "timed from the first focus")
   }
 
   func testPauseKeepsTheWindowCurrentAndRestartsItsDwell() {
-    var s = MruState(committed: [1])
+    var s = MruState(committed: [1], dwellSeconds: 2)
     XCTAssertEqual(s.onFocus(2, now: 100), .start)
     s.pauseDwell()
     XCTAssertEqual(s.order([1, 2]), [2, 1], "still the current window under a panel")
@@ -58,7 +58,7 @@ final class MruStateTests: XCTestCase {
   }
 
   func testNoFocusClearsTheCurrentWindow() {
-    var s = MruState(committed: [1, 2])
+    var s = MruState(committed: [1, 2], dwellSeconds: 2)
     XCTAssertEqual(s.onFocus(3, now: 100), .start)
     XCTAssertEqual(s.onFocus(nil, now: 101), .stop)
     XCTAssertNil(s.currentId)
@@ -67,7 +67,7 @@ final class MruStateTests: XCTestCase {
   }
 
   func testGlancedWindowsFollowTheCommittedOnesLastGlanceFirst() {
-    var s = MruState(committed: [1])
+    var s = MruState(committed: [1], dwellSeconds: 2)
     _ = s.onFocus(5, now: 100)
     _ = s.onFocus(6, now: 100.5)
     _ = s.onFocus(1, now: 101)
@@ -75,20 +75,38 @@ final class MruStateTests: XCTestCase {
   }
 
   func testWindowsThatAreGoneAreLeftOut() {
-    var s = MruState(committed: [1, 2, 3])
+    var s = MruState(committed: [1, 2, 3], dwellSeconds: 2)
     _ = s.onFocus(2, now: 100)
     XCTAssertEqual(s.order([3, 1]), [1, 3], "2 closed: no row for it, though it is current")
   }
 
   func testSavedIdsAreDeduplicatedAndCapped() {
-    let s = MruState(committed: [4, 4, 5, 6, 5], maxEntries: 2)
+    let s = MruState(committed: [4, 4, 5, 6, 5], dwellSeconds: 2, maxEntries: 2)
     XCTAssertEqual(s.committed, [4, 5])
   }
 
   func testCommittedIsCapped() {
-    var s = MruState(committed: [1, 2], maxEntries: 2)
+    var s = MruState(committed: [1, 2], dwellSeconds: 2, maxEntries: 2)
     _ = s.onFocus(3, now: 0)
     XCTAssertTrue(s.commitDwell(3, now: 2))
     XCTAssertEqual(s.committed, [3, 1])
+  }
+
+  func testWithNoDwellEveryFocusCountsAtOnce() {
+    var s = MruState(committed: [101, 102, 103], dwellSeconds: 0)
+    XCTAssertEqual(s.onFocus(101, now: 10), .stop, "101 leads already")
+    XCTAssertEqual(s.onFocus(104, now: 11.0), .committed)
+    XCTAssertEqual(s.onFocus(103, now: 11.1), .committed)
+    XCTAssertEqual(s.committed, [103, 104, 101, 102], "the glance at 104 counted")
+    XCTAssertEqual(s.onFocus(103, now: 11.2), .noop)
+    XCTAssertFalse(s.commitDwell(103, now: 20), "nothing left to commit")
+  }
+
+  func testWithNoDwellAPauseChangesNothing() {
+    var s = MruState(committed: [1], dwellSeconds: 0)
+    XCTAssertEqual(s.onFocus(2, now: 100), .committed)
+    s.pauseDwell()
+    XCTAssertEqual(s.onFocus(2, now: 101), .stop, "back on it: it leads already")
+    XCTAssertEqual(s.committed, [2, 1])
   }
 }

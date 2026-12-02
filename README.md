@@ -3,12 +3,13 @@
 A headless macOS daemon that lists every app's windows across all Spaces, in the
 order they were last used, and brings any one of them forward. It has no window,
 no shortcut and no settings: a client (a Hammerspoon script, say) asks it over a
-Mach message port and draws its own switcher.
+Mach message port and draws its own switcher. The same binary is the command
+line that asks it.
 
 It does the part of [AltTab](https://github.com/lwouis/alt-tab-macos) that a
-custom switcher needs, `--detailed-list` and `--focus`, and nothing else. It is
-written from the system APIs, without AltTab's source, and carries the same
-licence.
+custom switcher needs, `--detailed-list` and `--focus`, and nothing else. It
+shares no code with AltTab and carries the same licence;
+[Acknowledgements](#acknowledgements) says what it owes.
 
 ## Status (2026-12-02)
 
@@ -16,16 +17,20 @@ Early. Checked on macOS 27.2 only.
 
 | Part | State |
 | --- | --- |
-| Dwelled order, messages | unit-tested |
-| Message port, from Hammerspoon | checked live |
+| The order, with and without a dwell; messages | unit-tested |
+| Message port, from Hammerspoon and the command line | checked live |
 | Private functions on macOS 27.2 | all five found at start |
 | Finding windows on other Spaces | **not yet checked live** |
 | Bringing a window forward | **not yet checked live** |
 
-## What it does differently from AltTab
+## The order, and the dwell
 
-A window counts as used only once it has kept the focus for 2 seconds. A glance
-at one window on the way to another does not displace the window before it:
+By default the order is plain most-recently-used, as AltTab's: every focus counts
+at once.
+
+With `--dwell <seconds>` a window counts as used only once it has kept the focus
+that long. A glance at one window on the way to another then does not displace
+the window before it. With `--dwell 2`:
 
 ```text
 focus A (stays) -> B (0.5 s) -> C      order seen from C:  C, A, ..., B
@@ -40,8 +45,8 @@ window in front, the windows that dwelled, those only glanced at, the rest
 window ids start over then.
 
 A panel over the window (the client's own switcher, Spotlight) or the lock screen
-pauses the dwell: the window stays the current one and its 2 seconds start over
-when the focus is back on it.
+pauses the dwell: the window stays the current one and its time starts over when
+the focus is back on it.
 
 ## Install
 
@@ -49,9 +54,12 @@ when the focus is back on it.
 git clone https://github.com/hovnatan/windowd && windowd/install.sh
 ```
 
+`install.sh --dwell 2` sets the dwell; run it again to change it.
+
 It needs Xcode's command line tools (`swift`). It builds, signs, copies the
-binary to `~/.local/libexec/windowd`, writes
-`~/Library/LaunchAgents/com.hovnatan.windowd.plist` and starts the job. The first
+binary to `~/.local/bin/windowd`, writes
+`~/Library/LaunchAgents/com.hovnatan.windowd.plist` and starts the job, which
+runs `windowd serve`. The first
 run on a machine ends with macOS asking for the Accessibility permission (System
 Settings > Privacy & Security > Accessibility). The daemon waits for it; until
 then every request is answered with an error saying so.
@@ -69,8 +77,42 @@ To remove it:
 
 ```bash
 launchctl bootout gui/$(id -u)/com.hovnatan.windowd
-rm ~/Library/LaunchAgents/com.hovnatan.windowd.plist ~/.local/libexec/windowd
+rm ~/Library/LaunchAgents/com.hovnatan.windowd.plist ~/.local/bin/windowd
 security delete-keychain ~/Library/Keychains/windowd-signing.keychain-db
+```
+
+## Command line
+
+With `~/.local/bin` on `PATH`:
+
+```console
+$ windowd list
+   ID  APP      STATE  TITLE
+37705  Chrome   full   Inbox
+21300  Ghostty         ~/work
+  111  Mail     min    Drafts
+$ windowd focus 21300
+$ windowd status
+pid: 80880
+accessibility permission: held
+dwell: 2.0 s
+apps: 12, 12 watched
+windows: 26
+searches running: 0
+app in front: pid 85669
+current window: 21300
+order kept: 21300 37705 111
+log: /Users/me/Library/Logs/windowd/20261202_195650_windowd/events.log
+$ windowd rescan
+```
+
+`list` is in the daemon's order, the window in front first. Each command sends
+one of the messages below and exits 0, or 1 with the daemon's reason on stderr
+(a window that closed, the permission missing, no daemon running). `--json`
+prints the reply as it came, for `jq`:
+
+```bash
+windowd list --json | jq -r '.windows[] | select(.appName == "Ghostty") | .id'
 ```
 
 ## Messages
@@ -156,8 +198,9 @@ the daemon running:
    `AltTab --detailed-list`, or with what Mission Control shows.
 2. **Focus across Spaces.** Send `focus` for a fullscreen window on another Space,
    a minimized one, and one of a hidden app.
-3. **Dwell.** Glance at a window for under 2 s, move on, and read `events.log`:
-   `focus <id> ... dwell 2.0 s` with no `dwelled:` line after it.
+3. **Dwell.** With `--dwell 2`, glance at a window for under 2 s, move on, and
+   read `events.log`: `focus <id> ... dwell 2.0 s` with no `dwelled:` line after
+   it.
 
 ## Gotchas
 
@@ -175,8 +218,25 @@ the daemon running:
   cannot run; the reason is the last line of its `events.log` and in
   `~/Library/Logs/windowd.stderr.log`.
 
+## Acknowledgements
+
+- **[AltTab](https://github.com/lwouis/alt-tab-macos)** (GPL-3.0), by lwouis and
+  contributors, is where the idea comes from and what windowd replaced on its
+  author's machine. Its command line's `--detailed-list` and
+  `--focus` are the two things windowd does, and a window's fields are named as
+  AltTab names them, so a client written for one reads the other. That a window
+  on another Space can be listed and focused at all was learned from using it.
+- **[yabai](https://github.com/koekeishiya/yabai)** and
+  **[Hammerspoon](https://github.com/Hammerspoon/hammerspoon)** (both MIT) are
+  where the private functions became common knowledge: reaching an app's windows
+  by element number, and the event records that make a window the key one, whose
+  layout is as they send it.
+
+No file or function of AltTab's is copied or adapted here, and its source was not
+opened while this was written. It was written with an AI model (Claude), which
+knows these techniques from public code it was trained on and cannot say from
+which project each piece came; "independent" is as far as the claim goes.
+
 ## Licence
 
-GPL-3.0, as AltTab's: see `LICENSE`. The event-record layout that makes a window
-the key one is as [yabai](https://github.com/koekeishiya/yabai) and
-[Hammerspoon](https://github.com/Hammerspoon/hammerspoon) (both MIT) send it.
+GPL-3.0, as AltTab's: see `LICENSE`.

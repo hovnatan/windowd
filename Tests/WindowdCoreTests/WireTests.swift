@@ -31,7 +31,26 @@ final class WireTests: XCTestCase {
       json(Wire.ok(windows: [window])),
       #"{"ok":true,"windows":[{"appBundleId":"com.example.app","appName":"App","#
         + #""id":7,"isFullscreen":true,"isMinimized":false,"title":"a \"b\""}]}"#)
-    XCTAssertEqual(
-      json(Wire.ok(status: ["trusted": true])), #"{"ok":true,"status":{"trusted":true}}"#)
+  }
+
+  func testAReplyDecodesToWhatWasSent() throws {
+    let status = Wire.Status(
+      pid: 7, trusted: true, log: "/tmp/events.log", apps: 2, watched: 2, windows: 3,
+      scansRunning: 0, frontPid: nil, dwellSeconds: 2, currentId: 9, committed: [9, 4])
+    XCTAssertEqual(try Wire.decode(Wire.ok(status: status)).status, status)
+    let window = Wire.Window(
+      id: 7, title: "t", appBundleId: "com.example.app", appName: "App", isMinimized: true,
+      isFullscreen: false)
+    XCTAssertEqual(try Wire.decode(Wire.ok(windows: [window])).windows, [window])
+    let refused = try Wire.decode(Wire.failure("no window 7"))
+    XCTAssertFalse(refused.ok)
+    XCTAssertEqual(refused.error, "no window 7")
+    XCTAssertThrowsError(try Wire.decode(Data("not json".utf8)))
+  }
+
+  func testARequestIsItsIdAndBody() throws {
+    for request in [Wire.Request.list, .focus(19321), .status, .rescan] {
+      XCTAssertEqual(try Wire.parse(messageId: request.messageId, body: request.body), request)
+    }
   }
 }

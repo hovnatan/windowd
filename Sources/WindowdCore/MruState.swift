@@ -1,16 +1,17 @@
 import Foundation
 
-/// The order windows were last used in, where a window counts as used only
-/// once it has kept the focus for `dwellSeconds`: a glance at one on the way
-/// to another does not displace the window before it.
+/// The order windows were last used in. With a dwell, a window counts as
+/// used only once it has kept the focus for `dwellSeconds`: a glance at one
+/// on the way to another does not displace the window before it.
 ///
 ///   focus A (stays) -> B (0.5 s) -> C     order from C: C, A, ..., B
 ///   focus A (stays) -> B (0.5 s) -> A     order from A: A, <before A>, ..., B
 ///
+/// With a dwell of 0 every focus counts at once: C, B, A.
+///
 /// No clock and no timer in here: the caller passes the time, runs the timer
 /// `onFocus` asks for, and calls `commitDwell` when it fires.
 public struct MruState: Equatable {
-  public static let defaultDwellSeconds = 2.0
   public static let defaultMaxEntries = 100
 
   public enum FocusAction: Equatable {
@@ -18,6 +19,9 @@ public struct MruState: Equatable {
     case start
     /// Stop the timer: no window has the focus, or this one leads already.
     case stop
+    /// Stop the timer: with no dwell the window leads at once, and
+    /// `committed` changed.
+    case committed
     /// The window being timed again: leave the timer alone.
     case noop
   }
@@ -34,10 +38,12 @@ public struct MruState: Equatable {
 
   public init(
     committed saved: [UInt32] = [],
-    dwellSeconds: Double = MruState.defaultDwellSeconds,
+    dwellSeconds: Double,
     maxEntries: Int = MruState.defaultMaxEntries
   ) {
-    precondition(dwellSeconds > 0, "dwellSeconds must be over 0, got \(dwellSeconds)")
+    precondition(
+      dwellSeconds >= 0 && dwellSeconds.isFinite,
+      "dwellSeconds must be 0 or more, got \(dwellSeconds)")
     precondition(maxEntries >= 1, "maxEntries must be 1 or more, got \(maxEntries)")
     self.dwellSeconds = dwellSeconds
     self.maxEntries = maxEntries
@@ -58,7 +64,14 @@ public struct MruState: Equatable {
     currentId = id
     focusedAt = now
     Self.promote(id, in: &glanced, cap: maxEntries)
-    return committed.first == id ? .stop : .start
+    if committed.first == id {
+      return .stop
+    }
+    if dwellSeconds == 0 {
+      Self.promote(id, in: &committed, cap: maxEntries)
+      return .committed
+    }
+    return .start
   }
 
   /// Something that is no window of the list took the focus (a panel over

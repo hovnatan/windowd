@@ -71,12 +71,13 @@ final class FocusTracker {
   private var broughtForwardAt: Date?
 
   init() {
-    state = MruState(committed: store.load())
+    state = MruState(committed: store.load(), dwellSeconds: ServeOptions.given.dwellSeconds)
     log("order loaded: \(state.committed.count) windows, dwell \(state.dwellSeconds) s")
   }
 
   var currentId: UInt32? { state.currentId }
   var committed: [UInt32] { state.committed }
+  var dwellSeconds: Double { state.dwellSeconds }
 
   var inGrace: Bool {
     guard let broughtForwardAt else { return false }
@@ -85,16 +86,24 @@ final class FocusTracker {
 
   /// The window `id` has the focus, or none has.
   func focused(_ id: UInt32?, why: String) {
-    let now = Date().timeIntervalSinceReferenceDate
-    switch state.onFocus(id, now: now) {
+    let action = state.onFocus(id, now: Date().timeIntervalSinceReferenceDate)
+    if action == .noop {
+      return
+    }
+    stopTimer()
+    guard let id else {
+      log("focus on no window (\(why))")
+      return
+    }
+    switch action {
     case .noop:
       return
     case .stop:
-      stopTimer()
-      log(id.map { "focus \($0) (\(why)): leads already" } ?? "focus on no window (\(why))")
+      log("focus \(id) (\(why)): leads already")
+    case .committed:
+      store.save(state.committed)
+      log("focus \(id) (\(why)): leads the order of \(state.committed.count)")
     case .start:
-      stopTimer()
-      guard let id else { return }
       log("focus \(id) (\(why)): dwell \(state.dwellSeconds) s")
       timer = Timer.scheduledTimer(withTimeInterval: state.dwellSeconds, repeats: false) {
         [weak self] _ in
