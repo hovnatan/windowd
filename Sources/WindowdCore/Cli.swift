@@ -5,7 +5,7 @@ public enum Cli {
   public static let usage = """
     usage: windowd <command>
 
-      serve [--dwell <seconds>] [--log-root <dir>]
+      serve [--dwell <seconds>] [--log]
                          run the daemon; install.sh has launchd do it
       list [--json]      every window, the most recently used first
       focus <id>         bring a window forward, switching to its Space
@@ -14,10 +14,14 @@ public enum Cli {
 
     list, focus, status and rescan ask the daemon that runs. --json prints
     its reply as it came.
+
+    The daemon keeps no log unless told to: --log has it write each action
+    to ~/Library/Logs/windowd/<UTC day>.log, 30 days of them kept. What goes
+    wrong is written to stderr either way.
     """
 
   public enum Command: Equatable {
-    case serve(dwellSeconds: Double, logRoot: String?)
+    case serve(dwellSeconds: Double, log: Bool)
     case ask(Wire.Request, json: Bool)
     case help
   }
@@ -37,7 +41,7 @@ public enum Cli {
       return .help
     case "serve":
       var dwellSeconds = 0.0
-      var logRoot: String?
+      var log = false
       while let option = rest.popFirst() {
         switch option {
         case "--dwell":
@@ -45,16 +49,13 @@ public enum Cli {
             seconds.isFinite
           else { throw UsageError(description: "--dwell needs seconds, 0 or more") }
           dwellSeconds = seconds
-        case "--log-root":
-          guard let value = rest.popFirst(), !value.isEmpty else {
-            throw UsageError(description: "--log-root needs a directory")
-          }
-          logRoot = value
+        case "--log":
+          log = true
         default:
           throw UsageError(description: "serve: unknown argument \"\(option)\"")
         }
       }
-      return .serve(dwellSeconds: dwellSeconds, logRoot: logRoot)
+      return .serve(dwellSeconds: dwellSeconds, log: log)
     case "list", "status", "rescan", "focus":
       var json = false
       var operands: [String] = []
@@ -125,7 +126,7 @@ public enum Cli {
       "app in front: \(status.frontPid.map { "pid \($0)" } ?? "none")",
       "current window: \(status.currentId.map(String.init) ?? "none")",
       "order kept: \(ids(status.committed))",
-      "log: \(status.log)",
+      "log: \(status.log ?? "off")",
     ].joined(separator: "\n")
   }
 }

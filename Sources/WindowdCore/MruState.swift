@@ -91,6 +91,11 @@ public struct MruState: Equatable {
     return true
   }
 
+  /// Whether `id` has had the focus, as far back as the order remembers.
+  public func hasHadFocus(_ id: UInt32) -> Bool {
+    id == currentId || committed.contains(id) || glanced.contains(id)
+  }
+
   /// `windows` (ids that exist now, in the order to fall back on) as the
   /// switcher shows them: the current window, even before it has dwelled,
   /// then those that dwelled, then those only glanced at, then the rest.

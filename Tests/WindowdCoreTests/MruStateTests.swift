@@ -74,6 +74,19 @@ final class MruStateTests: XCTestCase {
     XCTAssertEqual(s.order([9, 5, 6, 1]), [1, 6, 5, 9], "current, glanced 6 then 5, never seen 9")
   }
 
+  func testAWindowHasHadTheFocusOnceItWasCurrentGlancedAtOrDwelledIn() {
+    var s = MruState(committed: [101], dwellSeconds: 2)
+    XCTAssertTrue(s.hasHadFocus(101), "saved as dwelled in")
+    XCTAssertFalse(s.hasHadFocus(102))
+    _ = s.onFocus(102, now: 10)
+    XCTAssertTrue(s.hasHadFocus(102), "current")
+    _ = s.onFocus(103, now: 10.5)
+    XCTAssertTrue(s.hasHadFocus(102), "glanced at")
+    _ = s.onFocus(nil, now: 11)
+    XCTAssertTrue(s.hasHadFocus(103))
+    XCTAssertFalse(s.hasHadFocus(104))
+  }
+
   func testWindowsThatAreGoneAreLeftOut() {
     var s = MruState(committed: [1, 2, 3], dwellSeconds: 2)
     _ = s.onFocus(2, now: 100)

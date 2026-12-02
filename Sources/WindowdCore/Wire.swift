@@ -69,10 +69,13 @@ public enum Wire {
     public var appName: String
     public var isMinimized: Bool
     public var isFullscreen: Bool
+    /// The window with the focus, or the one a panel is up over: one of a
+    /// list at most, its first, and none when no window has the focus.
+    public var isCurrent: Bool
 
     public init(
       id: UInt32, title: String, appBundleId: String, appName: String, isMinimized: Bool,
-      isFullscreen: Bool
+      isFullscreen: Bool, isCurrent: Bool
     ) {
       self.id = id
       self.title = title
@@ -80,6 +83,7 @@ public enum Wire {
       self.appName = appName
       self.isMinimized = isMinimized
       self.isFullscreen = isFullscreen
+      self.isCurrent = isCurrent
     }
   }
 
@@ -88,7 +92,8 @@ public enum Wire {
     public var pid: Int32
     /// Whether the Accessibility permission is held; nothing works without.
     public var trusted: Bool
-    public var log: String
+    /// The day's log file; nil when no log is kept.
+    public var log: String?
     public var apps: Int
     /// The apps whose new windows and focus changes are announced.
     public var watched: Int
@@ -100,7 +105,7 @@ public enum Wire {
     public var committed: [UInt32]
 
     public init(
-      pid: Int32, trusted: Bool, log: String, apps: Int, watched: Int, windows: Int,
+      pid: Int32, trusted: Bool, log: String?, apps: Int, watched: Int, windows: Int,
       scansRunning: Int, frontPid: Int32?, dwellSeconds: Double, currentId: UInt32?,
       committed: [UInt32]
     ) {
@@ -122,6 +127,9 @@ public enum Wire {
     public var ok: Bool
     public var error: String?
     public var windows: [Window]?
+    /// With `windows`: how many apps are still being searched for theirs, so
+    /// that above 0 the list may yet grow.
+    public var searching: Int?
     public var status: Status?
   }
 
@@ -140,8 +148,8 @@ public enum Wire {
     encode(Reply(ok: true))
   }
 
-  public static func ok(windows: [Window]) -> Data {
-    encode(Reply(ok: true, windows: windows))
+  public static func ok(windows: [Window], searching: Int) -> Data {
+    encode(Reply(ok: true, windows: windows, searching: searching))
   }
 
   public static func ok(status: Status) -> Data {

@@ -26,11 +26,12 @@ final class WireTests: XCTestCase {
     XCTAssertEqual(json(Wire.failure("no window 7")), #"{"error":"no window 7","ok":false}"#)
     let window = Wire.Window(
       id: 7, title: "a \"b\"", appBundleId: "com.example.app", appName: "App", isMinimized: false,
-      isFullscreen: true)
+      isFullscreen: true, isCurrent: true)
     XCTAssertEqual(
-      json(Wire.ok(windows: [window])),
-      #"{"ok":true,"windows":[{"appBundleId":"com.example.app","appName":"App","#
-        + #""id":7,"isFullscreen":true,"isMinimized":false,"title":"a \"b\""}]}"#)
+      json(Wire.ok(windows: [window], searching: 2)),
+      #"{"ok":true,"searching":2,"windows":[{"appBundleId":"com.example.app","appName":"App","#
+        + #""id":7,"isCurrent":true,"isFullscreen":true,"isMinimized":false,"#
+        + #""title":"a \"b\""}]}"#)
   }
 
   func testAReplyDecodesToWhatWasSent() throws {
@@ -40,8 +41,10 @@ final class WireTests: XCTestCase {
     XCTAssertEqual(try Wire.decode(Wire.ok(status: status)).status, status)
     let window = Wire.Window(
       id: 7, title: "t", appBundleId: "com.example.app", appName: "App", isMinimized: true,
-      isFullscreen: false)
-    XCTAssertEqual(try Wire.decode(Wire.ok(windows: [window])).windows, [window])
+      isFullscreen: false, isCurrent: false)
+    let listed = try Wire.decode(Wire.ok(windows: [window], searching: 0))
+    XCTAssertEqual(listed.windows, [window])
+    XCTAssertEqual(listed.searching, 0)
     let refused = try Wire.decode(Wire.failure("no window 7"))
     XCTAssertFalse(refused.ok)
     XCTAssertEqual(refused.error, "no window 7")

@@ -97,10 +97,15 @@ enum Ax {
 /// Finding an app's windows. Both run off the main thread: each call waits
 /// on the app.
 enum Discovery {
-  /// Element numbers tried. Windows sit anywhere in an app's numbering (the
-  /// login window's was 2477 on 2026-12-02); 30,000 numbers took 0.4 s to
-  /// 1.1 s an app.
-  static let scanLimit: UInt64 = 0x7fff
+  /// An app numbers its accessibility elements as it hands them out, so a
+  /// long-running one has windows far up: Chrome's were at 42, 78, 37,422
+  /// and 45,234 to 45,364 on 2026-12-02, with 388 live elements below 45,408.
+  /// The search goes on until this many numbers in a row name nothing, which
+  /// costs 1.3 s an app on its own. A window further than that past the last
+  /// live element is missed, until its Space is visited.
+  static let scanGap: UInt64 = 100_000
+  /// And no further than this, whatever is found: 26 s of an app's time.
+  static let scanCap: UInt64 = 2_000_000
 
   /// The windows the app lists: those on the Space in view.
   static func listed(pid: pid_t) -> AxRead<[FoundWindow]> {
@@ -113,32 +118,51 @@ enum Discovery {
   struct Scan {
     var windows: [FoundWindow] = []
     var seconds = 0.0
+    /// The last element number that named something, and the last that named
+    /// a window: how far up this app's windows are.
+    var highestLive: UInt64 = 0
+    var highestWindow: UInt64 = 0
     /// The app stopped answering at this element number.
     var gaveUpAt: UInt64?
+    var hitCap = false
   }
 
   /// The app's windows on every Space, found by trying its element numbers.
   static func scanned(pid: pid_t) -> Scan {
-    var scan = Scan()
     let started = Date()
+    var scan = search(pid: pid)
+    scan.seconds = Date().timeIntervalSince(started)
+    return scan
+  }
+
+  private static func search(pid: pid_t) -> Scan {
+    var scan = Scan()
     var seen = Set<UInt32>()
-    for number in 0..<scanLimit {
+    var number: UInt64 = 0
+    while number - scan.highestLive <= scanGap {
+      guard number < scanCap else {
+        scan.hitCap = true
+        break
+      }
+      defer { number += 1 }
       guard let element = Ax.element(pid: pid, number: number) else { continue }
       switch Ax.facts(element) {
+      case .failed(.invalidUIElement):
+        continue
       case .failed(.cannotComplete):
         scan.gaveUpAt = number
-        scan.seconds = Date().timeIntervalSince(started)
         return scan
       case .failed:
-        continue
+        scan.highestLive = number
       case .value(let facts):
+        scan.highestLive = number
         guard let subrole = facts.subrole, Ax.windowSubroles.contains(subrole),
           let id = Ax.windowId(element), seen.insert(id).inserted
         else { continue }
+        scan.highestWindow = number
         scan.windows.append(FoundWindow(id: id, element: element, facts: facts))
       }
     }
-    scan.seconds = Date().timeIntervalSince(started)
     return scan
   }
 }

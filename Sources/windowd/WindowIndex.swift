@@ -118,10 +118,11 @@ final class WindowIndex {
     return refresh
   }
 
-  func wire(_ id: UInt32) -> Wire.Window? {
+  func wire(_ id: UInt32, isCurrent: Bool) -> Wire.Window? {
     guard let entry = entries[id], let app = apps[entry.pid] else { return nil }
     return Wire.Window(
       id: id, title: entry.facts.title, appBundleId: app.bundleId, appName: app.name,
-      isMinimized: entry.facts.isMinimized, isFullscreen: entry.facts.isFullscreen)
+      isMinimized: entry.facts.isMinimized, isFullscreen: entry.facts.isFullscreen,
+      isCurrent: isCurrent)
   }
 }

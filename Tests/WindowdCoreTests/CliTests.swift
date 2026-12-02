@@ -13,17 +13,17 @@ final class CliTests: XCTestCase {
   }
 
   func testServeTakesItsOptions() throws {
-    XCTAssertEqual(try Cli.parse(["serve"]), .serve(dwellSeconds: 0, logRoot: nil))
+    XCTAssertEqual(try Cli.parse(["serve"]), .serve(dwellSeconds: 0, log: false))
     XCTAssertEqual(
-      try Cli.parse(["serve", "--log-root", "/tmp/logs", "--dwell", "1.5"]),
-      .serve(dwellSeconds: 1.5, logRoot: "/tmp/logs"))
+      try Cli.parse(["serve", "--log", "--dwell", "1.5"]), .serve(dwellSeconds: 1.5, log: true))
   }
 
   func testServeRejectsWhatIsNoOption() {
     XCTAssertEqual(usageError(["serve", "--dwell"]), "--dwell needs seconds, 0 or more")
     XCTAssertEqual(usageError(["serve", "--dwell", "-1"]), "--dwell needs seconds, 0 or more")
     XCTAssertEqual(usageError(["serve", "--dwell", "soon"]), "--dwell needs seconds, 0 or more")
-    XCTAssertEqual(usageError(["serve", "--log-root"]), "--log-root needs a directory")
+    XCTAssertEqual(
+      usageError(["serve", "--log-root", "/tmp"]), "serve: unknown argument \"--log-root\"")
     XCTAssertEqual(usageError(["serve", "--json"]), "serve: unknown argument \"--json\"")
   }
 
@@ -59,7 +59,7 @@ final class CliTests: XCTestCase {
     {
       Wire.Window(
         id: id, title: title, appBundleId: "com.example", appName: app, isMinimized: min,
-        isFullscreen: full)
+        isFullscreen: full, isCurrent: false)
     }
     let table = Cli.table([
       window(37705, "Chrome", "Inbox", full: true),
@@ -98,5 +98,13 @@ final class CliTests: XCTestCase {
       order kept: none
       log: /tmp/events.log
       """)
+  }
+
+  func testStatusSaysWhenNoLogIsKept() throws {
+    let status = Wire.Status(
+      pid: 7, trusted: true, log: nil, apps: 1, watched: 1, windows: 1,
+      scansRunning: 0, frontPid: nil, dwellSeconds: 0, currentId: nil, committed: [])
+    XCTAssertTrue(Cli.lines(status).hasSuffix("\nlog: off"))
+    XCTAssertNil(try Wire.decode(Wire.ok(status: status)).status?.log)
   }
 }

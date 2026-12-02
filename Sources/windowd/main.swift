@@ -12,11 +12,9 @@ do {
     print(Cli.usage)
   case .ask(let request, let json):
     Client.run(request, json: json)
-  case .serve(let dwellSeconds, let logRoot):
+  case .serve(let dwellSeconds, let logging):
     ServeOptions.given.dwellSeconds = dwellSeconds
-    if let logRoot {
-      ServeOptions.given.logRoot = (logRoot as NSString).expandingTildeInPath
-    }
+    ServeOptions.given.log = logging
     let daemon = Daemon()
     daemon.start()
     RunLoop.main.run()

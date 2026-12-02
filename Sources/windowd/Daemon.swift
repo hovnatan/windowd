@@ -12,8 +12,9 @@ import WindowdCore
 ///   focus moved in the      the focus read: the window's dwell starts
 ///     app in front            (FocusTracker.swift)
 ///   the Space changed       every app's listed windows added; the focus read
-///   the screen unlocked     every app searched again: while it is locked an
-///                           app shows accessibility no window at all
+///   the screen unlocked     if anything was searched for while it was locked,
+///                           every app searched again: locked, an app shows
+///                           accessibility no window at all
 ///   an app quit             its windows dropped
 ///
 /// A window that closed is noticed at the next list, when its title is asked
@@ -38,6 +39,15 @@ final class Daemon {
   private var scansRunning = 0
   private var trusted = false
   private var trustTimer: Timer?
+  private var locked = Daemon.screenIsLocked()
+  /// A search or a new window came while the screen was locked, and found
+  /// nothing for it: to be made up for at unlock.
+  private var missedWhileLocked = false
+
+  private static func screenIsLocked() -> Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?["CGSSessionScreenIsLocked"] != nil
+  }
 
   func start() {
     Daemon.shared = self
@@ -98,10 +108,22 @@ final class Daemon {
       }
       self.syncFocus(why: "Space changed")
     }
-    DistributedNotificationCenter.default().addObserver(
+    let distributed = DistributedNotificationCenter.default()
+    distributed.addObserver(
+      forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
+    ) { [unowned self] _ in
+      self.locked = true
+    }
+    distributed.addObserver(
       forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
     ) { [unowned self] _ in
-      self.rescan(why: "screen unlocked")
+      self.locked = false
+      if self.missedWhileLocked {
+        self.missedWhileLocked = false
+        self.rescan(why: "screen unlocked")
+      } else {
+        self.syncFocus(why: "screen unlocked")
+      }
     }
 
     for app in NSWorkspace.shared.runningApplications {
@@ -145,6 +167,7 @@ final class Daemon {
     guard index.apps[pid] != nil else { return }
     if scan {
       scansRunning += 1
+      missedWhileLocked = missedWhileLocked || locked
     }
     ax.async {
       var found: [FoundWindow] = []
@@ -160,9 +183,14 @@ final class Daemon {
         let scanned = Discovery.scanned(pid: pid)
         found += scanned.windows
         notes.append(
-          String(format: "%d by scan in %.2f s", scanned.windows.count, scanned.seconds))
+          String(
+            format: "%d by scan in %.2f s (elements up to %llu, windows up to %llu)",
+            scanned.windows.count, scanned.seconds, scanned.highestLive, scanned.highestWindow))
         if let number = scanned.gaveUpAt {
           notes.append("ERROR the app stopped answering at element \(number): scan cut short")
+        }
+        if scanned.hitCap {
+          notes.append("ERROR still finding elements at \(Discovery.scanCap): scan cut short")
         }
       }
       DispatchQueue.main.async {
@@ -244,6 +272,10 @@ final class Daemon {
   /// come a moment later. Menus and tooltips are announced as windows too,
   /// and never become one.
   private func consider(_ element: AXUIElement, pid: pid_t, attempt: Int) {
+    guard !locked else {
+      missedWhileLocked = true
+      return
+    }
     ax.async {
       let window = Ax.window(element)
       DispatchQueue.main.async {
@@ -349,10 +381,19 @@ final class Daemon {
     }
     // Never focused since the daemon began: the newest first.
     let ids = tracker.order(index.entries.keys.sorted(by: >))
-    let windows = ids.compactMap(index.wire)
+    // No title, no row, until the window has had the focus: what apps keep
+    // as untitled windows are helpers nobody is ever in (a hidden Electron
+    // window, Calendar's toolbar in fullscreen). Asked at each list, as a
+    // new window gets its title a moment after it opens.
+    let current = tracker.currentId
+    let known = ids.compactMap { index.wire($0, isCurrent: $0 == current) }
+    let windows = known.filter { !$0.title.isEmpty || tracker.hasHadFocus($0.id) }
     var line = String(
       format: "list: %d windows in %.1f ms", windows.count,
       Date().timeIntervalSince(started) * 1000)
+    if known.count > windows.count {
+      line += ", \(known.count - windows.count) untitled left out"
+    }
     if !refresh.closed.isEmpty {
       line += ", closed: \(refresh.closed.sorted().map(String.init).joined(separator: " "))"
     }
@@ -363,7 +404,7 @@ final class Daemon {
       line += ", \(scansRunning) searches still running"
     }
     log(line)
-    return Wire.ok(windows: windows)
+    return Wire.ok(windows: windows, searching: scansRunning)
   }
 }
 
