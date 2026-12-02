@@ -1,0 +1,133 @@
+import Foundation
+import WindowdCore
+
+/// The dwelled order kept across restarts of the daemon:
+/// ~/Library/Application Support/windowd/mru.json, e.g.
+///   {"bootTime":1796221532,"committed":[37705,21300,14960]}
+/// Window ids start over with the WindowServer, so an order saved before
+/// this boot names other windows and is left behind.
+struct MruStore {
+  private struct Saved: Codable {
+    var bootTime: Int
+    var committed: [UInt32]
+  }
+
+  let path: String
+  let bootTime: Int
+
+  init() {
+    let directory = NSHomeDirectory() + "/Library/Application Support/windowd"
+    path = directory + "/mru.json"
+    var booted = timeval()
+    var size = MemoryLayout<timeval>.size
+    guard sysctlbyname("kern.boottime", &booted, &size, nil, 0) == 0 else {
+      die("sysctl kern.boottime failed: \(String(cString: strerror(errno)))")
+    }
+    bootTime = booted.tv_sec
+    do {
+      try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+    } catch {
+      die("cannot create \(directory): \(error.localizedDescription)")
+    }
+  }
+
+  func load() -> [UInt32] {
+    guard let data = FileManager.default.contents(atPath: path) else {
+      log("no saved order at \(path): starting empty")
+      return []
+    }
+    guard let saved = try? JSONDecoder().decode(Saved.self, from: data) else {
+      die(
+        "\(path) is not a saved order ({\"bootTime\":..,\"committed\":[..]}): delete it and start again"
+      )
+    }
+    guard saved.bootTime == bootTime else {
+      log("the saved order is from before this boot: starting empty")
+      return []
+    }
+    return saved.committed
+  }
+
+  func save(_ committed: [UInt32]) {
+    do {
+      let data = try JSONEncoder().encode(Saved(bootTime: bootTime, committed: committed))
+      try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    } catch {
+      die("cannot save the order to \(path): \(error.localizedDescription)")
+    }
+  }
+}
+
+/// MruState with its clock and timer. Main thread only.
+final class FocusTracker {
+  /// After a window is brought forward the app in front before can stay in
+  /// front this long, while a fullscreen Space slides in: what it reports
+  /// as focused is not asked for then.
+  static let focusGrace = 0.5
+
+  private var state: MruState
+  private let store = MruStore()
+  private var timer: Timer?
+  private var broughtForwardAt: Date?
+
+  init() {
+    state = MruState(committed: store.load())
+    log("order loaded: \(state.committed.count) windows, dwell \(state.dwellSeconds) s")
+  }
+
+  var currentId: UInt32? { state.currentId }
+  var committed: [UInt32] { state.committed }
+
+  var inGrace: Bool {
+    guard let broughtForwardAt else { return false }
+    return Date().timeIntervalSince(broughtForwardAt) < Self.focusGrace
+  }
+
+  /// The window `id` has the focus, or none has.
+  func focused(_ id: UInt32?, why: String) {
+    let now = Date().timeIntervalSinceReferenceDate
+    switch state.onFocus(id, now: now) {
+    case .noop:
+      return
+    case .stop:
+      stopTimer()
+      log(id.map { "focus \($0) (\(why)): leads already" } ?? "focus on no window (\(why))")
+    case .start:
+      stopTimer()
+      guard let id else { return }
+      log("focus \(id) (\(why)): dwell \(state.dwellSeconds) s")
+      timer = Timer.scheduledTimer(withTimeInterval: state.dwellSeconds, repeats: false) {
+        [weak self] _ in
+        guard let self else { return }
+        self.timer = nil
+        if self.state.commitDwell(id, now: Date().timeIntervalSinceReferenceDate) {
+          self.store.save(self.state.committed)
+          log("dwelled: \(id) leads the order of \(self.state.committed.count)")
+        }
+      }
+    }
+  }
+
+  /// Something that is no listed window has the focus.
+  func paused(why: String) {
+    guard state.focusedAt != nil else { return }
+    stopTimer()
+    state.pauseDwell()
+    log("dwell paused (\(why)), current \(state.currentId.map(String.init) ?? "none")")
+  }
+
+  /// The daemon brought `id` forward itself: known before the app says so.
+  func broughtForward(_ id: UInt32) {
+    broughtForwardAt = Date()
+    focused(id, why: "brought forward")
+  }
+
+  func order(_ ids: [UInt32]) -> [UInt32] {
+    state.order(ids)
+  }
+
+  private func stopTimer() {
+    timer?.invalidate()
+    timer = nil
+  }
+}

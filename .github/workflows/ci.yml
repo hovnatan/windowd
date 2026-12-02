@@ -1,0 +1,17 @@
+# The package builds and its unit tests pass: the dwelled order and the
+# messages, neither of which needs a window. What does (finding windows,
+# bringing one forward) is checked against a live desktop: README.md.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: swift build
+        run: swift --version && swift build
+      - name: swift test
+        run: swift test
