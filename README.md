@@ -239,6 +239,14 @@ the daemon running:
   7.1 s with twelve searched at once, in the background. A window further than
   that past the app's last live element is missed until its Space is visited;
   each search logs how far up it found elements and windows.
+- **A window its app has not yet shown to accessibility is not listed.** A
+  zathura (GTK) viewer opened behind a fullscreen Space answered `AXWindows`
+  with nothing and had elements only up to number 2, at 5 s and again at 40 s
+  after its launch, while the WindowServer already had its window. It was listed
+  the moment it first took the focus, ten minutes later. A window opened in
+  front takes the focus at once, so only one opened in the background is missed.
+  Finding those would take the WindowServer's list, which gives no titles
+  without the Screen Recording permission.
 - **Why not CoreGraphics' window list.** `CGWindowListCopyWindowInfo` over all
   windows took 164 to 190 ms on a machine where a system service had leaked ten
   thousand of them, and it cannot tell a window from a helper surface anyway.
