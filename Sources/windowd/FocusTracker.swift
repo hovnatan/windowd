@@ -18,27 +18,16 @@ struct MruStore {
 
   /// When the WindowServer process that runs now started, in seconds.
   private static func startOfWindowServer() -> Int {
-    var name = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
-    var size = 0
-    guard sysctl(&name, 3, nil, &size, nil, 0) == 0 else {
-      die("sysctl kern.proc.all failed: \(String(cString: strerror(errno)))")
+    let starts: [Int]
+    do {
+      starts = try ProcessTable.startTimes(named: "WindowServer")
+    } catch {
+      die("\(error)")
     }
-    // Processes started between the two calls need the room.
-    size += 64 * MemoryLayout<kinfo_proc>.stride
-    var processes = [kinfo_proc](
-      repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
-    guard sysctl(&name, 3, &processes, &size, nil, 0) == 0 else {
-      die("sysctl kern.proc.all failed: \(String(cString: strerror(errno)))")
+    guard starts.count == 1 else {
+      die("\(starts.count) processes named WindowServer, where one was expected")
     }
-    let servers = processes.prefix(size / MemoryLayout<kinfo_proc>.stride).filter { process in
-      withUnsafeBytes(of: process.kp_proc.p_comm) { bytes in
-        String(cString: bytes.bindMemory(to: CChar.self).baseAddress!) == "WindowServer"
-      }
-    }
-    guard servers.count == 1 else {
-      die("\(servers.count) processes named WindowServer, where one was expected")
-    }
-    return servers[0].kp_proc.p_starttime.tv_sec
+    return starts[0]
   }
 
   init() {
