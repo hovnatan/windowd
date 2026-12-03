@@ -7,6 +7,8 @@ import WindowdCore
 ///   an app launched         its windows searched for on every Space, now and
 ///                           5 s on (an app restores its windows late), and
 ///                           watched from here on
+///   a search cut short      the app searched once more, 5 s on: it stopped
+///                           answering, as one still starting does
 ///   an app activated        the windows it lists added; the focus read
 ///   a window created        added, once accessibility calls it a window
 ///   focus moved in the      the focus read: the window's dwell starts
@@ -37,6 +39,15 @@ final class Daemon {
   /// Only the last focus read asked for is applied.
   private var focusReads = 0
   private var scansRunning = 0
+  /// Apps with a search due, by pid: whether that one, cut short, is
+  /// followed by one more.
+  private var searchesDue: [pid_t: Bool] = [:]
+  private static let searchAgainAfter = 5.0
+  /// Searches not yet done: those running, and those due for an app that is
+  /// listed (every launch asks for one, a helper's too).
+  private var searching: Int {
+    scansRunning + searchesDue.keys.filter { index.apps[$0] != nil }.count
+  }
   private var trusted = false
   private var trustTimer: Timer?
   private var locked = Daemon.screenIsLocked()
@@ -85,10 +96,7 @@ final class Daemon {
     }
     onApp(NSWorkspace.didLaunchApplicationNotification) { [unowned self] app in
       self.track(app, why: "launched")
-      let pid = app.processIdentifier
-      DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-        self.discover(pid, scan: true, why: "5 s after launch")
-      }
+      self.discoverLater(app.processIdentifier, why: "5 s after launch", againIfCutShort: true)
     }
     onApp(NSWorkspace.didTerminateApplicationNotification) { [unowned self] app in
       self.untrack(app.processIdentifier)
@@ -163,7 +171,7 @@ final class Daemon {
 
   /// The app's windows into the index: those it lists, and with `scan` those
   /// on other Spaces.
-  private func discover(_ pid: pid_t, scan: Bool, why: String) {
+  private func discover(_ pid: pid_t, scan: Bool, why: String, againIfCutShort: Bool = true) {
     guard index.apps[pid] != nil else { return }
     if scan {
       scansRunning += 1
@@ -172,6 +180,7 @@ final class Daemon {
     ax.async {
       var found: [FoundWindow] = []
       var notes: [String] = []
+      var cutShort = false
       switch Discovery.listed(pid: pid) {
       case .value(let windows):
         found = windows
@@ -187,7 +196,11 @@ final class Daemon {
             format: "%d by scan in %.2f s (elements up to %llu, windows up to %llu)",
             scanned.windows.count, scanned.seconds, scanned.highestLive, scanned.highestWindow))
         if let number = scanned.gaveUpAt {
-          notes.append("ERROR the app stopped answering at element \(number): scan cut short")
+          cutShort = true
+          notes.append(
+            "ERROR the app stopped answering at element \(number): scan cut short, "
+              + (againIfCutShort
+                ? "searched again in \(Int(Self.searchAgainAfter)) s" : "not searched again"))
         }
         if scanned.hitCap {
           notes.append("ERROR still finding elements at \(Discovery.scanCap): scan cut short")
@@ -204,7 +217,25 @@ final class Daemon {
             "windows of \(self.name(pid)) (\(why)): \(notes.joined(separator: ", ")); new: [\(ids)]"
           )
         }
+        if cutShort, againIfCutShort {
+          self.discoverLater(pid, why: "\(why), cut short", againIfCutShort: false)
+        }
       }
+    }
+  }
+
+  /// One search of the app `searchAgainAfter` from now, however many ask for
+  /// it meanwhile: a launching app's first search is cut short at once, and
+  /// its retry falls together with the search 5 s after launch.
+  private func discoverLater(_ pid: pid_t, why: String, againIfCutShort: Bool) {
+    let due = searchesDue[pid]
+    searchesDue[pid] = (due ?? false) || againIfCutShort
+    guard due == nil else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.searchAgainAfter) {
+      guard let again = self.searchesDue.removeValue(forKey: pid) else {
+        preconditionFailure("the search due for pid \(pid) was taken by something else")
+      }
+      self.discover(pid, scan: true, why: why, againIfCutShort: again)
     }
   }
 
@@ -332,7 +363,7 @@ final class Daemon {
       return Wire.ok(
         status: Wire.Status(
           pid: getpid(), trusted: trusted, log: log.path, apps: index.apps.count,
-          watched: observers.count, windows: index.entries.count, scansRunning: scansRunning,
+          watched: observers.count, windows: index.entries.count, scansRunning: searching,
           frontPid: frontPid, dwellSeconds: tracker.dwellSeconds, currentId: tracker.currentId,
           committed: tracker.committed))
     }
@@ -400,11 +431,11 @@ final class Daemon {
     for (bundleId, count) in refresh.unanswered.sorted(by: { $0.key < $1.key }) {
       line += ", ERROR \(bundleId) did not answer for \(count) windows: last titles shown"
     }
-    if scansRunning > 0 {
-      line += ", \(scansRunning) searches still running"
+    if searching > 0 {
+      line += ", \(searching) searches running or due"
     }
     log(line)
-    return Wire.ok(windows: windows, searching: scansRunning)
+    return Wire.ok(windows: windows, searching: searching)
   }
 }
 

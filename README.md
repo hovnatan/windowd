@@ -146,7 +146,8 @@ A window is `id`, `title`, `appBundleId`, `appName`, `isMinimized`,
 `isFullscreen`, named as in AltTab's `--detailed-list`, and `isCurrent`: true for
 the window with the focus, or the one a panel is up over. That one is first in
 the list; when no window has the focus, none is marked. `searching` is how many
-apps are still being searched for their windows: above 0, the list may yet grow.
+searches of an app for its windows are running or due within 5 s: above 0, the
+list may yet grow.
 
 From Hammerspoon, whose `hs.ipc` speaks this kind of port:
 
@@ -178,8 +179,10 @@ launchd --> windowd
   nothing, and keeping the ones that are windows
   (`_AXUIElementCreateWithRemoteToken`). That search runs when the daemon starts
   and when an app launches (and 5 s later); one that ran under a locked screen is
-  run again at unlock. From then on the app's observer announces each new window,
-  and each change of Space adds what the apps list there.
+  run again at unlock. One the app stopped answering in the middle of is cut
+  short there and run once more 5 s on. From then on the app's observer
+  announces each new window, and each change of Space adds what the apps list
+  there.
 - **What is a window.** Accessibility subrole `AXStandardWindow` or `AXDialog`,
   with a WindowServer id, in an app with a Dock icon, and a title or a time it had
   the focus. Menus, tooltips and the helper surfaces Chrome and Electron keep have
@@ -225,6 +228,10 @@ the daemon running:
 3. **Dwell.** With `--dwell 2 --log`, glance at a window for under 2 s, move on,
    and read the day's log: `focus <id> ... dwell 2.0 s` with no `dwelled:` line after
    it.
+4. **A search cut short.** With `--log`, pause an app (`kill -STOP <pid>`), run
+   `windowd rescan`, and resume it 3 s later (`kill -CONT <pid>`). The day's log
+   has the app's search `cut short, searched again in 5 s`, then a second one
+   (`asked to, cut short`) that lists its windows.
 
 ## Gotchas
 
