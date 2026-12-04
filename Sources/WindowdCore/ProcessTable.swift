@@ -1,12 +1,10 @@
 import Darwin
 
-/// The kernel's list of every process (sysctl kern.proc.all).
 public enum ProcessTable {
   public struct Failure: Error, CustomStringConvertible {
     public let description: String
   }
 
-  /// Room for this many processes more than the kernel counted.
   static let slack = 64
 
   /// The kernel is asked twice, for the size and then for the list, and

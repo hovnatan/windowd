@@ -28,7 +28,7 @@ public struct MruState: Equatable {
 
   public let dwellSeconds: Double
   public let maxEntries: Int
-  /// The windows that dwelled, the last one first. This is what is saved.
+  /// The windows that dwelled, the last one first.
   public private(set) var committed: [UInt32]
   /// Every window that had the focus, however briefly, the last one first:
   /// the order of those that never dwelled.
@@ -91,11 +91,6 @@ public struct MruState: Equatable {
     return true
   }
 
-  /// Whether `id` has had the focus, as far back as the order remembers.
-  public func hasHadFocus(_ id: UInt32) -> Bool {
-    id == currentId || committed.contains(id) || glanced.contains(id)
-  }
-
   /// `windows` (ids that exist now, in the order to fall back on) as the
   /// switcher shows them: the current window, even before it has dwelled,
   /// then those that dwelled, then those only glanced at, then the rest.
@@ -113,6 +108,25 @@ public struct MruState: Equatable {
     glanced.forEach(emit)
     windows.forEach(emit)
     return out
+  }
+
+  /// The same for rows that each stand for several windows, the one listed
+  /// first and the others it has behind it (a window's tabs): a row is
+  /// placed as its most recently used window is, and named by its first.
+  public func order(rows: [[UInt32]]) -> [UInt32] {
+    var rowOf: [UInt32: UInt32] = [:]
+    for row in rows {
+      precondition(!row.isEmpty, "a row stands for one window at least")
+      for id in row {
+        precondition(rowOf[id] == nil, "window \(id) is in two rows")
+        rowOf[id] = row[0]
+      }
+    }
+    var seen = Set<UInt32>()
+    return order(rows.flatMap { $0 }).compactMap { id in
+      let first = rowOf[id]!
+      return seen.insert(first).inserted ? first : nil
+    }
   }
 
   private static func promote(_ id: UInt32, in list: inout [UInt32], cap: Int) {

@@ -21,7 +21,6 @@ final class ProcessTableTests: XCTestCase {
     }
   }
 
-  /// What a login does to a daemon launchd starts in the middle of it.
   private let outgrown = ProcessTable.slack + 40
 
   func testProcessesStartedBetweenTheCallsAreAskedForAgain() throws {

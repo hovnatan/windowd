@@ -74,17 +74,19 @@ final class MruStateTests: XCTestCase {
     XCTAssertEqual(s.order([9, 5, 6, 1]), [1, 6, 5, 9], "current, glanced 6 then 5, never seen 9")
   }
 
-  func testAWindowHasHadTheFocusOnceItWasCurrentGlancedAtOrDwelledIn() {
-    var s = MruState(committed: [101], dwellSeconds: 2)
-    XCTAssertTrue(s.hasHadFocus(101), "saved as dwelled in")
-    XCTAssertFalse(s.hasHadFocus(102))
-    _ = s.onFocus(102, now: 10)
-    XCTAssertTrue(s.hasHadFocus(102), "current")
-    _ = s.onFocus(103, now: 10.5)
-    XCTAssertTrue(s.hasHadFocus(102), "glanced at")
-    _ = s.onFocus(nil, now: 11)
-    XCTAssertTrue(s.hasHadFocus(103))
-    XCTAssertFalse(s.hasHadFocus(104))
+  func testARowRanksAsItsMostRecentlyUsedWindow() {
+    var state = MruState(committed: [59, 800, 137, 99], dwellSeconds: 2)
+    _ = state.onFocus(1317, now: 0)
+    _ = state.onFocus(137, now: 0.8)
+    XCTAssertEqual(
+      state.order([1317, 59, 137, 99]), [137, 59, 99, 1317], "the tab by itself is last")
+    XCTAssertEqual(state.order(rows: [[1317, 800], [59], [137], [99]]), [137, 59, 1317, 99])
+  }
+
+  func testARowWithTheCurrentWindowBehindItIsFirst() {
+    var state = MruState(committed: [59, 800], dwellSeconds: 2)
+    _ = state.onFocus(1317, now: 0)
+    XCTAssertEqual(state.order(rows: [[59], [800, 1317]]), [800, 59])
   }
 
   func testWindowsThatAreGoneAreLeftOut() {

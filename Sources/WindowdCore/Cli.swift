@@ -1,27 +1,29 @@
 import Foundation
 
-/// The command line: what was asked for, and how a reply is printed.
 public enum Cli {
   public static let usage = """
     usage: windowd <command>
 
-      serve [--dwell <seconds>] [--log]
+      serve [--dwell <seconds>] [--log [--verbose]]
                          run the daemon; install.sh has launchd do it
       list [--json]      every window, the most recently used first
       focus <id>         bring a window forward, switching to its Space
       status [--json]    the daemon's state
-      rescan             search every app's windows again
+      rescan             look over every app's windows again
+      surfaces [--json]  every surface that could be a window, and whether
+                         it is in the list
 
-    list, focus, status and rescan ask the daemon that runs. --json prints
-    its reply as it came.
+    All but serve ask the daemon that runs. --json prints its reply as it
+    came.
 
     The daemon keeps no log unless told to: --log has it write each action
     to ~/Library/Logs/windowd/<UTC day>.log, 30 days of them kept. What goes
-    wrong is written to stderr either way.
+    wrong is written to stderr either way. --verbose adds AltTab's own lines
+    (windowd tracks windows with AltTab's code), which carry window titles.
     """
 
   public enum Command: Equatable {
-    case serve(dwellSeconds: Double, log: Bool)
+    case serve(dwellSeconds: Double, log: Bool, verbose: Bool)
     case ask(Wire.Request, json: Bool)
     case help
   }
@@ -42,6 +44,7 @@ public enum Cli {
     case "serve":
       var dwellSeconds = 0.0
       var log = false
+      var verbose = false
       while let option = rest.popFirst() {
         switch option {
         case "--dwell":
@@ -51,12 +54,17 @@ public enum Cli {
           dwellSeconds = seconds
         case "--log":
           log = true
+        case "--verbose":
+          verbose = true
         default:
           throw UsageError(description: "serve: unknown argument \"\(option)\"")
         }
       }
-      return .serve(dwellSeconds: dwellSeconds, log: log)
-    case "list", "status", "rescan", "focus":
+      guard log || !verbose else {
+        throw UsageError(description: "--verbose adds to the log: it needs --log")
+      }
+      return .serve(dwellSeconds: dwellSeconds, log: log, verbose: verbose)
+    case "list", "status", "rescan", "surfaces", "focus":
       var json = false
       var operands: [String] = []
       for argument in rest {
@@ -78,7 +86,12 @@ public enum Cli {
         guard operands.isEmpty else {
           throw UsageError(description: "\(command) takes no \"\(operands[0])\"")
         }
-        request = command == "list" ? .list : command == "status" ? .status : .rescan
+        switch command {
+        case "list": request = .list
+        case "status": request = .status
+        case "surfaces": request = .surfaces
+        default: request = .rescan
+        }
       }
       return .ask(request, json: json)
     default:
@@ -86,28 +99,37 @@ public enum Cli {
     }
   }
 
-  /// The windows as a table, the most recently used first:
-  ///
-  ///      ID  APP      STATE  TITLE
-  ///   37705  Chrome   full   Inbox
-  ///   21300  Ghostty         ~/work
-  ///     111  Mail     min    Drafts
   public static func table(_ windows: [Wire.Window]) -> String {
     func state(_ window: Wire.Window) -> String {
       window.isMinimized ? "min" : window.isFullscreen ? "full" : ""
     }
-    let rows =
+    return columns(
       [["ID", "APP", "STATE", "TITLE"]]
-      + windows.map { [String($0.id), $0.appName, state($0), $0.title] }
-    let widths = (0..<3).map { column in rows.map { $0[column].count }.max() ?? 0 }
-    func pad(_ text: String, _ width: Int, left: Bool = false) -> String {
+        + windows.map { [String($0.id), $0.appName, state($0), $0.title] })
+  }
+
+  public static func table(_ surfaces: [Wire.SurfaceReport]) -> String {
+    columns(
+      [["ID", "APP", "SIZE", "LEVEL", "VERDICT", "TITLE"]]
+        + surfaces.map {
+          [
+            String($0.id), $0.appName, "\($0.width)x\($0.height)", String($0.level), $0.verdict,
+            $0.title ?? "",
+          ]
+        })
+  }
+
+  private static func columns(_ rows: [[String]]) -> String {
+    let last = rows[0].count - 1
+    let widths = (0..<last).map { column in rows.map { $0[column].count }.max() ?? 0 }
+    func pad(_ text: String, _ width: Int, alignRight: Bool = false) -> String {
       let space = String(repeating: " ", count: max(0, width - text.count))
-      return left ? space + text : text + space
+      return alignRight ? space + text : text + space
     }
     return rows.map { row in
       let line =
-        pad(row[0], widths[0], left: true) + "  " + pad(row[1], widths[1]) + "  "
-        + pad(row[2], widths[2]) + "  " + row[3]
+        (0..<last).map { pad(row[$0], widths[$0], alignRight: $0 == 0) }.joined(separator: "  ") + "  "
+        + row[last]
       return line.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
     }.joined(separator: "\n")
   }
@@ -120,9 +142,9 @@ public enum Cli {
       "pid: \(status.pid)",
       "accessibility permission: \(status.trusted ? "held" : "MISSING")",
       "dwell: \(status.dwellSeconds) s",
-      "apps: \(status.apps), \(status.watched) watched",
+      "apps: \(status.apps)",
       "windows: \(status.windows)",
-      "searches running: \(status.scansRunning)",
+      "still finding windows: \(status.searching ? "yes" : "no")",
       "app in front: \(status.frontPid.map { "pid \($0)" } ?? "none")",
       "current window: \(status.currentId.map(String.init) ?? "none")",
       "order kept: \(ids(status.committed))",

@@ -1,0 +1,4 @@
+[submodule "Vendor/alt-tab-macos"]
+	path = Vendor/alt-tab-macos
+	url = https://github.com/lwouis/alt-tab-macos
+	shallow = true

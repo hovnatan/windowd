@@ -1,13 +1,12 @@
 import Foundation
 import WindowdCore
 
-/// The message port clients ask on (Wire.swift has the messages). A request
-/// is answered on the main thread, within the call.
+@MainActor
 final class Server {
-  private let handler: (Wire.Request) -> Data
+  private let handler: @MainActor (Wire.Request) -> Data
   private var port: CFMessagePort?
 
-  init(handler: @escaping (Wire.Request) -> Data) {
+  init(handler: @escaping @MainActor (Wire.Request) -> Data) {
     self.handler = handler
   }
 
@@ -16,8 +15,11 @@ final class Server {
       version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil,
       copyDescription: nil)
     let callback: CFMessagePortCallBack = { _, messageId, body, info in
-      let server = Unmanaged<Server>.fromOpaque(info!).takeUnretainedValue()
-      let reply = server.answer(messageId: messageId, body: (body as Data?) ?? Data())
+      let body = (body as Data?) ?? Data()
+      let reply = MainActor.assumeIsolated {
+        Unmanaged<Server>.fromOpaque(info!).takeUnretainedValue()
+          .answer(messageId: messageId, body: body)
+      }
       return Unmanaged.passRetained(reply as CFData)
     }
     guard
@@ -37,7 +39,7 @@ final class Server {
     do {
       return handler(try Wire.parse(messageId: messageId, body: body))
     } catch {
-      log("ERROR bad request: \(error)")
+      log.error("bad request: \(error)")
       return Wire.failure("\(error)")
     }
   }

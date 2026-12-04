@@ -1,9 +1,5 @@
-// windowd: every app's windows, on every Space, in the order they were last
-// used, and any one of them brought forward. `windowd serve` is the daemon;
-// the other commands ask it. README.md has the whole of it.
-//
 // Copyright (C) 2026 Hovnatan Karapetyan. GPL-3.0: see LICENSE.
-import Foundation
+import AppKit
 import WindowdCore
 
 do {
@@ -12,12 +8,22 @@ do {
     print(Cli.usage)
   case .ask(let request, let json):
     Client.run(request, json: json)
-  case .serve(let dwellSeconds, let logging):
-    ServeOptions.given.dwellSeconds = dwellSeconds
-    ServeOptions.given.log = logging
-    let daemon = Daemon()
-    daemon.start()
-    RunLoop.main.run()
+  case .serve(let dwellSeconds, let logging, let verbose):
+    if logging {
+      log.keepFiles()
+    }
+    // AltTab's tracking is written for an app: its WindowServer events come
+    // only to a process that runs NSApplication, and its code reads NSApp.
+    let application = NSApplication.shared
+    application.setActivationPolicy(.prohibited)
+    let daemon = MainActor.assumeIsolated {
+      let daemon = Daemon(dwellSeconds: dwellSeconds, verbose: verbose)
+      daemon.start()
+      return daemon
+    }
+    withExtendedLifetime(daemon) {
+      application.run()
+    }
   }
 } catch let error as Cli.UsageError {
   FileHandle.standardError.write(Data("windowd: \(error)\n\(Cli.usage)\n".utf8))

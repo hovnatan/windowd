@@ -1,15 +1,8 @@
 import Foundation
 import WindowdCore
 
-/// The daemon's event log, kept only when asked for (`serve --log`):
-/// ~/Library/Logs/windowd/<UTC day>.log, a UTC-stamped line per action,
-/// written as it happens; window ids and bundle ids only, never a title. A
-/// new day starts a new file and removes those past LogFiles.keepDays.
-///
-/// A line that begins "ERROR" also goes to stderr, log or no log, which
-/// under launchd is ~/Library/Logs/windowd.stderr.log.
 final class EventLog {
-  private let directory: String?
+  private var directory: String?
   private var day = ""
   private var file: String?
   private var handle: FileHandle?
@@ -20,11 +13,12 @@ final class EventLog {
     return formatter
   }()
 
-  init(enabled: Bool) {
-    directory = enabled ? (LogFiles.directory as NSString).expandingTildeInPath : nil
+  func keepFiles() {
+    lock.lock()
+    defer { lock.unlock() }
+    directory = (LogFiles.directory as NSString).expandingTildeInPath
   }
 
-  /// Today's file; nil when no log is kept.
   var path: String? {
     lock.lock()
     defer { lock.unlock() }
@@ -32,10 +26,17 @@ final class EventLog {
   }
 
   func callAsFunction(_ text: String) {
-    let isError = text.hasPrefix("ERROR")
-    guard directory != nil || isError else { return }
+    write(text, isError: false)
+  }
+
+  func error(_ text: String) {
+    write("ERROR \(text)", isError: true)
+  }
+
+  private func write(_ text: String, isError: Bool) {
     lock.lock()
     defer { lock.unlock() }
+    guard directory != nil || isError else { return }
     let now = stamp.string(from: Date())
     let line = Data("\(now) \(text)\n".utf8)
     if isError {
@@ -77,11 +78,9 @@ final class EventLog {
   }
 }
 
-let log = EventLog(enabled: ServeOptions.given.log)
+let log = EventLog()
 
-/// What the daemon cannot go on from: logged, on stderr, and the exit status
-/// launchd records.
 func die(_ message: String) -> Never {
-  log("ERROR \(message)")
+  log.error(message)
   exit(1)
 }

@@ -1,7 +1,5 @@
 import Foundation
 
-/// The event log's files: one a UTC day, `2026-12-02.log`, the last
-/// `keepDays` of them kept.
 public enum LogFiles {
   public static let directory = "~/Library/Logs/windowd"
   public static let keepDays = 30

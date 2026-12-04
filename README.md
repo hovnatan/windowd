@@ -6,23 +6,27 @@ no shortcut and no settings: a client (a Hammerspoon script, say) asks it over a
 Mach message port and draws its own switcher. The same binary is the command
 line that asks it.
 
-It does the part of [AltTab](https://github.com/lwouis/alt-tab-macos) that a
-custom switcher needs, `--detailed-list` and `--focus`, and nothing else. It
-shares no code with AltTab and carries the same licence;
-[Acknowledgements](#acknowledgements) says what it owes.
+It is [AltTab](https://github.com/lwouis/alt-tab-macos) without its switcher:
+the code that tracks the windows is AltTab's own, built unchanged from a pinned
+copy of its source, and the daemon answers from it what AltTab's command line
+answers with `--detailed-list` and `--focus`.
+[Acknowledgements](#acknowledgements) says what is whose. The licence is the
+same.
 
-## Status (2026-12-02)
+## Status (2026-12-03)
 
-Early. Checked on macOS 27.2 only, on one machine.
+Early. Built on macOS 27.2 only, on one machine, against AltTab v11.11.0.
 
 | Part | State |
 | --- | --- |
 | The order, with and without a dwell; messages | unit-tested |
-| Message port, from Hammerspoon and the command line | checked live |
-| Private functions on macOS 27.2 | all five found at start |
-| Finding windows on other Spaces | checked live: AltTab's 25 of 25, on 18 Spaces |
-| Bringing a window forward | checked live: a fullscreen Space, the desktop Space |
-| Restoring a minimized window, unhiding an app | **not yet checked live** |
+| AltTab's tracking without its switcher: every window found | checked live, 13 of 13 |
+| A window opening, and going when its app quits | checked live |
+| Focus of a fullscreen window on another Space | checked live |
+| The dwell on top of AltTab's focus | checked live |
+| A window's tabs as one row | checked live, on a Finder window with two |
+| Focus of a minimized window, of a hidden app's | **not yet checked live** |
+| A list under a locked screen | **not yet checked live** |
 
 ## The order, and the dwell
 
@@ -41,10 +45,15 @@ focus A (stays) -> B (0.5 s) -> A      order seen from A:  A, <before A>, ..., B
 The window in front is always first, dwelled or not, so a flick from a window
 just glanced at still goes back to the one before. The order is, in turn: the
 window in front, the windows that dwelled, those only glanced at, the rest
-(newest first). The dwelled part survives a restart of the daemon; it is in
+(in AltTab's order, the most recently focused first). The dwelled part survives
+a restart of the daemon; it is in
 `~/Library/Application Support/windowd/mru.json`, dropped once the WindowServer
 has restarted (a logout, a crash of it, a reboot), since window ids start over
 then.
+
+A window with tabs is one row, and each tab is a window to the WindowServer: the
+row is placed as the most recently used of its tabs, so a tab just opened does
+not take its window to the end of the list.
 
 A panel over the window (the client's own switcher, Spotlight) or the lock screen
 pauses the dwell: the window stays the current one and its time starts over when
@@ -58,7 +67,9 @@ git clone https://github.com/hovnatan/windowd && windowd/install.sh
 
 `install.sh --dwell 2` sets the dwell; run it again to change it.
 
-It needs Xcode's command line tools (`swift`). It builds, signs, copies the
+It needs Xcode's command line tools (`swift`, `git`). It fetches AltTab's source
+(the submodule `Vendor/alt-tab-macos`, about 40 MB, at the commit this checkout
+pins), builds, signs, copies the
 binary to `~/.local/bin/windowd`, writes
 `~/Library/LaunchAgents/com.hovnatan.windowd.plist` and starts the job, which
 runs `windowd serve`. The first
@@ -77,7 +88,9 @@ later run asks for it, and the script locks the keychain again when it ends. So
 can sign as that certificate gets the Accessibility permission with no prompt from
 macOS, which is why the key is not left open to every program that runs as you.
 What the passphrase does not cover: a program that can edit these sources gets
-what it wrote signed by you at the next install. A lost passphrase costs one more
+what it wrote signed by you at the next install. AltTab's source is part of
+them: it is fetched from GitHub, and git takes nothing but the commit pinned
+here, so moving that pin is the moment to read what changed. A lost passphrase costs one more
 visit to Settings: delete the keychain (below), install again, and switch windowd
 on in Accessibility again.
 
@@ -85,7 +98,10 @@ The daemon keeps no log unless asked to. `install.sh --log` has it write each
 action (ids and bundle ids, never a title) to
 `~/Library/Logs/windowd/<UTC day>.log`, about 1 KB a minute of switching windows.
 Each new day starts a new file and removes those older than 30 days. What goes
-wrong is written to `~/Library/Logs/windowd.stderr.log` either way.
+wrong is written to `~/Library/Logs/windowd.stderr.log` either way. AltTab's
+tracking writes lines of its own, with window titles in them: its warnings and
+errors are in the log as `alttab ...`, and `install.sh --log --verbose` has all
+of them there, for when a window is missing.
 
 To remove it:
 
@@ -110,17 +126,26 @@ $ windowd status
 pid: 80880
 accessibility permission: held
 dwell: 2.0 s
-apps: 12, 12 watched
+apps: 12
 windows: 26
-searches running: 0
+still finding windows: no
 app in front: pid 85669
 current window: 21300
 order kept: 21300 37705 111
 log: off
 $ windowd rescan
+$ windowd surfaces
+  ID  APP     SIZE      LEVEL  VERDICT              TITLE
+  76  Chrome  1920x992  0      listed               Inbox
+  88  Chrome  1920x124  0      not tracked
+ 801  Finder  1072x707  0      tracked: tab behind  Downloads
 ```
 
-`list` is in the daemon's order, the window in front first. Each command sends
+`list` is what AltTab's switcher would show, in the daemon's order, the window
+in front first. `surfaces` is for when a window is missing from it: every
+surface the WindowServer paints for an app with a Dock icon that AltTab tracks
+as a window or that has a window's level and size, and whether it is listed.
+`rescan` has AltTab look every app's windows over again. Each command sends
 one of the messages below and exits 0, or 1 with the daemon's reason on stderr
 (a window that closed, the permission missing, no daemon running). `--json`
 prints the reply as it came, for `jq`:
@@ -136,18 +161,24 @@ A request is a message id on the Mach port `com.hovnatan.windowd`
 
 | Id | Request | Reply |
 | --- | --- | --- |
-| 1 | list | `{"ok":true,"windows":[...],"searching":0}`, most recent first |
+| 1 | list | `{"ok":true,"windows":[...],"searching":false}`, most recent first |
 | 2 | focus, body `19321` | `{"ok":true}` |
 | 3 | status | `{"ok":true,"status":{...}}` |
 | 4 | rescan | `{"ok":true}` |
+| 5 | surfaces | `{"ok":true,"surfaces":[...]}` |
 | any | on failure | `{"ok":false,"error":"..."}` |
 
 A window is `id`, `title`, `appBundleId`, `appName`, `isMinimized`,
 `isFullscreen`, named as in AltTab's `--detailed-list`, and `isCurrent`: true for
 the window with the focus, or the one a panel is up over. That one is first in
-the list; when no window has the focus, none is marked. `searching` is how many
-searches of an app for its windows are running or due within 5 s: above 0, the
-list may yet grow.
+the list; when no window has the focus, none is marked. `searching` is true
+while AltTab is still finding the windows there are (after a start, mostly):
+the list may yet grow.
+
+A surface (message 5) is `id`, `appName`, `level`, `width`, `height`, `title`
+(absent when AltTab does not track it) and `verdict`: `listed`, `not tracked`,
+or `tracked:` and what keeps it out of the list (`phantom`, a window its app
+keeps but does not show; `tab behind`; `filtered`).
 
 From Hammerspoon, whose `hs.ipc` speaks this kind of port:
 
@@ -158,59 +189,74 @@ local windows = hs.json.decode(reply).windows
 port:sendMessage(tostring(windows[2].id), 2)      -- the window before this one
 ```
 
-A round trip takes 0.16 ms (200 status calls from Hammerspoon), and a list of 25
-windows from 12 apps 2.7 ms, where starting AltTab's command line took 14 to
-33 ms. `windowd focus` from a shell took 57 to 95 ms, the process's start
-included.
+A round trip takes 0.16 ms (200 status calls from Hammerspoon). A list asks no
+app: it is answered from what AltTab's tracking already holds, 13 windows in
+0.1 to 0.2 ms inside the daemon, and `windowd list` from a shell in 5 ms, the
+process's start included. A start of the daemon had all 13 windows 0.6 s on. It
+holds about 85 MB.
 
 ## How it works
 
 ```text
 launchd --> windowd
-              |-- NSWorkspace: apps launched, activated, quit; Space changed
-              |-- one accessibility observer an app: window created, focus moved
+              |-- AltTab's window tracking (Vendor/alt-tab-macos, unchanged)
+              |     WindowServer events, one accessibility observer an app,
+              |     which surface is a window, titles, state, tab groups, focus
+              |-- the dwelled order, on top of AltTab's focus
               |-- message port com.hovnatan.windowd  <-- clients
               '-- ~/Library/Logs/windowd/<UTC day>.log, if asked for
 ```
 
-- **Finding windows.** An app lists only the windows of the Space in view
-  (`AXWindows`). Those on other Spaces are reached by asking for the app's
-  accessibility elements by number, from 0 up until 100,000 numbers in a row name
-  nothing, and keeping the ones that are windows
-  (`_AXUIElementCreateWithRemoteToken`). That search runs when the daemon starts
-  and when an app launches (and 5 s later); one that ran under a locked screen is
-  run again at unlock. One the app stopped answering in the middle of is cut
-  short there and run once more 5 s on. From then on the app's observer
-  announces each new window, and each change of Space adds what the apps list
-  there.
-- **What is a window.** Accessibility subrole `AXStandardWindow` or `AXDialog`,
-  with a WindowServer id, in an app with a Dock icon, and a title or a time it had
-  the focus. Menus, tooltips and the helper surfaces Chrome and Electron keep have
-  other subroles. The untitled ones seen were helpers too, which nobody is ever
-  in: a hidden Electron window, Calendar's toolbar in fullscreen. A window with no
-  title yet is listed once it has one, or once it has the focus.
-- **Titles and state** are read from the apps at each list, side by side, for at
-  most 150 ms. A window whose title read says it is gone is dropped then. An app
-  that does not answer in time is shown with its last titles and named in the log.
-- **Bringing forward.** `_SLPSSetFrontProcessWithOptions` with the window's id
-  (this is what switches Space), two event records that make it the key window,
-  then `AXRaise`. A minimized window is restored first, a hidden app unhidden.
-- **Threads.** All state belongs to the main thread. Every call that waits on an
-  app runs on a background queue with a 1 s limit, so a hung app delays nothing
-  but its own windows.
-
-SkyLight is the private framework under the WindowServer. Two of the five private
-functions come from it; `Sources/windowd/PrivateApi.swift` lists all five and what
-each is for. None has a header or a promise to stay, so each is looked up by name
-at start, and a missing one stops the daemon with a line naming it.
+- **The tracking is AltTab's.** `Package.swift` lists the files of AltTab that
+  are built into the daemon, 79 of them: its model of apps and windows, its
+  WindowServer and accessibility layers, its events, its focus. They are
+  compiled from the submodule as they are. How they work is written beside them:
+  `Vendor/alt-tab-macos/src/windowserver/*.md` and `src/switcher/state/*Specs.md`.
+- **What they need of the rest of AltTab is stood in for** by
+  `Sources/windowd/AltTabShims.swift`: the app object, the switcher's session
+  and views, the settings, the thumbnails. No switcher is ever up, so that code
+  compiles and does not run. The settings are one fixed set: every window on
+  every Space, hidden and minimized ones too, a group of tabs as one window, no
+  row for an app without a window.
+- **It is started as AltTab starts it** (`Sources/windowd/AltTabHost.swift`):
+  the calls of AltTab's launch that are about windows, in their order.
+- **A list** runs the pass AltTab runs before its switcher shows (which windows
+  to show, sorted), reads the result, and puts it in the dwelled order. No app
+  is asked. Then, as AltTab does once its switcher is up, it has the model
+  looked over in the background, at most once a second; what that corrects is
+  in the next list.
+- **A focus** is AltTab's: it switches Space, restores a minimized window,
+  unhides a hidden app.
+- **The dwell** is the daemon's (`Sources/windowd/FocusTracker.swift`). AltTab
+  calls out when its model changes or the focus moves; the daemon then reads
+  which window AltTab holds as focused in the app in front.
+- **It runs as an app without a Dock icon** (`NSApplication`, activation policy
+  prohibited): the WindowServer sends window events only to such a process, and
+  AltTab's code expects one.
 
 | Source | What is in it |
 | --- | --- |
+| `Vendor/alt-tab-macos` | AltTab, a submodule pinned to a release |
+| `Package.swift` | which of AltTab's files are built |
+| `Sources/windowd/AltTabShims.swift` | stand-ins for the rest of AltTab |
+| `Sources/windowd/AltTabHost.swift` | starting AltTab's tracking |
+| `Sources/windowd/Daemon.swift` | the requests, answered from AltTab's model |
+| `Sources/windowd/FocusTracker.swift` | the dwell's clock, the order kept |
 | `Sources/WindowdCore/MruState.swift` | the dwelled order, no clock, no macOS |
 | `Sources/WindowdCore/Wire.swift` | the messages |
-| `Sources/windowd/Daemon.swift` | the wiring; its header is the event table |
-| `Sources/windowd/Accessibility.swift` | reading windows, the search |
-| `Sources/windowd/Focuser.swift` | bringing a window forward |
+
+### Moving to a later AltTab
+
+```bash
+git -C Vendor/alt-tab-macos fetch --depth 1 origin tag <version>
+git -C Vendor/alt-tab-macos checkout <version>
+swift build
+```
+
+A file AltTab renamed fails the build by its name in `Package.swift`; a call
+into its switcher that changed fails on a name in `AltTabShims.swift`. Then
+compare AltTab's launch (`src/App.swift`) with `AltTabHost.swift`, read what
+changed in the files built, and run the live checks below.
 
 ## Tests
 
@@ -218,45 +264,33 @@ at start, and a missing one stops the daemon with a line naming it.
 swift test
 ```
 
-covers the order and the messages. The rest needs a live desktop, unlocked, with
-the daemon running:
+covers the order and the messages. AltTab's tracking has tests of its own in its
+repository, which this build does not run. The rest needs a live desktop,
+unlocked, with the daemon running:
 
-1. **Every window found.** Compare the ids of a list message with those of
-   `AltTab --detailed-list`, or with what Mission Control shows.
+1. **Every window found.** `windowd list` has one row for each window Mission
+   Control shows, a window with tabs once.
 2. **Focus across Spaces.** Send `focus` for a fullscreen window on another Space,
    a minimized one, and one of a hidden app.
 3. **Dwell.** With `--dwell 2 --log`, glance at a window for under 2 s, move on,
    and read the day's log: `focus <id> ... dwell 2.0 s` with no `dwelled:` line after
    it.
-4. **A search cut short.** With `--log`, pause an app (`kill -STOP <pid>`), run
-   `windowd rescan`, and resume it 3 s later (`kill -CONT <pid>`). The day's log
-   has the app's search `cut short, searched again in 5 s`, then a second one
-   (`asked to, cut short`) that lists its windows.
+4. **Locked screen.** Run `windowd list` from another machine over ssh while the
+   screen is locked, and again after unlocking: the same windows both times.
 
 ## Gotchas
 
-- **Locked screen.** Apps answer `AXWindows` and `AXFocusedWindow` with the app
-  itself, and no window has an id. A daemon started while locked finds nothing
-  and searches again at unlock.
-- **Element numbers are not small, and not bounded.** An app numbers its
-  elements as it hands them out. Chrome, after days, had windows at 42, 78,
-  37,422 and 45,234 to 45,364; a search of the first 1,000 numbers, which is the
-  usual advice, or of the first 32,767, missed five of its seven. So the search
-  runs until 100,000 numbers in a row name nothing: 1.3 s for one app, 4.3 to
-  7.1 s with twelve searched at once, in the background. A window further than
-  that past the app's last live element is missed until its Space is visited;
-  each search logs how far up it found elements and windows.
-- **A window its app has not yet shown to accessibility is not listed.** A
-  zathura (GTK) viewer opened behind a fullscreen Space answered `AXWindows`
-  with nothing and had elements only up to number 2, at 5 s and again at 40 s
-  after its launch, while the WindowServer already had its window. It was listed
-  the moment it first took the focus, ten minutes later. A window opened in
-  front takes the focus at once, so only one opened in the background is missed.
-  Finding those would take the WindowServer's list, which gives no titles
-  without the Screen Recording permission.
-- **Why not CoreGraphics' window list.** `CGWindowListCopyWindowInfo` over all
-  windows took 164 to 190 ms on a machine where a system service had leaked ten
-  thousand of them, and it cannot tell a window from a helper surface anyway.
+- **A window can be missing for the reasons it is missing in AltTab.** Its issue
+  tracker is the place to look first; `windowd surfaces` shows what the tracking
+  holds, and `--log --verbose` what it did.
+- **The log can carry titles.** AltTab's lines name windows by title; windowd's
+  own never do.
+- **The build warns of 340 unhandled files.** They are AltTab's notes, tests and
+  resources beside the files built, which the package manager sees and has no
+  rule for.
+- **Private functions.** AltTab links the WindowServer's by name. On a macOS
+  that dropped one the daemon does not start, and
+  `~/Library/Logs/windowd.stderr.log` has the loader naming it.
 - **Two daemons.** The second exits at once: the port name is taken.
 - **launchd restarts it after a crash only.** An exit is the daemon saying it
   cannot run; the reason is the last line of
@@ -265,21 +299,21 @@ the daemon running:
 ## Acknowledgements
 
 - **[AltTab](https://github.com/lwouis/alt-tab-macos)** (GPL-3.0), by lwouis and
-  contributors, is where the idea comes from and what windowd replaced on its
-  author's machine. Its command line's `--detailed-list` and
-  `--focus` are the two things windowd does, and a window's fields are named as
-  AltTab names them, so a client written for one reads the other. That a window
-  on another Space can be listed and focused at all was learned from using it.
+  contributors, does the work here. windowd replaced AltTab behind its author's
+  own switcher, and since 2026-12-03 it is AltTab's window tracking with a
+  message port in front: that code is built from AltTab's repository, a
+  submodule pinned to a release, with none of its files changed or copied into
+  this one. What is windowd's own is the small part around it: the stand-ins
+  for AltTab's switcher, the dwelled order, the messages and the command line.
+  A window's fields are named as AltTab's `--detailed-list` names them.
 - **[yabai](https://github.com/koekeishiya/yabai)** and
-  **[Hammerspoon](https://github.com/Hammerspoon/hammerspoon)** (both MIT) are
-  where the private functions became common knowledge: reaching an app's windows
-  by element number, and the event records that make a window the key one, whose
-  layout is as they send it.
+  **[Hammerspoon](https://github.com/Hammerspoon/hammerspoon)** (both MIT):
+  the versions before AltTab's code came in reached windows through private
+  functions that these two made common knowledge.
 
-No file or function of AltTab's is copied or adapted here, and its source was not
-opened while this was written. It was written with an AI model (Claude), which
-knows these techniques from public code it was trained on and cannot say from
-which project each piece came; "independent" is as far as the claim goes.
+windowd's own part was written with an AI model (Claude). Versions up to commit
+`860c72e` tracked windows with code of their own, written without AltTab's
+source being opened.
 
 ## Licence
 

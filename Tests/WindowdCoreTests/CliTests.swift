@@ -13,9 +13,15 @@ final class CliTests: XCTestCase {
   }
 
   func testServeTakesItsOptions() throws {
-    XCTAssertEqual(try Cli.parse(["serve"]), .serve(dwellSeconds: 0, log: false))
     XCTAssertEqual(
-      try Cli.parse(["serve", "--log", "--dwell", "1.5"]), .serve(dwellSeconds: 1.5, log: true))
+      try Cli.parse(["serve"]), .serve(dwellSeconds: 0, log: false, verbose: false))
+    XCTAssertEqual(
+      try Cli.parse(["serve", "--log", "--dwell", "1.5"]),
+      .serve(dwellSeconds: 1.5, log: true, verbose: false))
+    XCTAssertEqual(
+      try Cli.parse(["serve", "--verbose", "--log"]),
+      .serve(dwellSeconds: 0, log: true, verbose: true))
+    XCTAssertEqual(usageError(["serve", "--verbose"]), "--verbose adds to the log: it needs --log")
   }
 
   func testServeRejectsWhatIsNoOption() {
@@ -32,6 +38,7 @@ final class CliTests: XCTestCase {
     XCTAssertEqual(try Cli.parse(["list", "--json"]), .ask(.list, json: true))
     XCTAssertEqual(try Cli.parse(["status"]), .ask(.status, json: false))
     XCTAssertEqual(try Cli.parse(["rescan"]), .ask(.rescan, json: false))
+    XCTAssertEqual(try Cli.parse(["surfaces", "--json"]), .ask(.surfaces, json: true))
     XCTAssertEqual(try Cli.parse(["focus", "19321"]), .ask(.focus(19321), json: false))
     XCTAssertEqual(try Cli.parse(["focus", "--json", "19321"]), .ask(.focus(19321), json: true))
   }
@@ -77,22 +84,45 @@ final class CliTests: XCTestCase {
   }
 
   func testAnEmptyTableIsItsHeader() {
-    XCTAssertEqual(Cli.table([]), "ID  APP  STATE  TITLE")
+    XCTAssertEqual(Cli.table([Wire.Window]()), "ID  APP  STATE  TITLE")
+  }
+
+  func testTheSurfacesAsATable() {
+    func surface(
+      _ id: UInt32, _ width: Int, _ height: Int, _ verdict: String, _ title: String?
+    ) -> Wire.SurfaceReport {
+      Wire.SurfaceReport(
+        id: id, appName: "Chrome", level: 0, width: width, height: height, title: title,
+        verdict: verdict)
+    }
+    let table = Cli.table([
+      surface(76, 1920, 992, "listed", "Inbox"),
+      surface(88, 1920, 124, "not tracked", nil),
+      surface(1290, 800, 600, "tracked: phantom", ""),
+    ])
+    XCTAssertEqual(
+      table,
+      """
+        ID  APP     SIZE      LEVEL  VERDICT           TITLE
+        76  Chrome  1920x992  0      listed            Inbox
+        88  Chrome  1920x124  0      not tracked
+      1290  Chrome  800x600   0      tracked: phantom
+      """)
   }
 
   func testStatusAsLines() {
     let status = Wire.Status(
-      pid: 7, trusted: false, log: "/tmp/events.log", apps: 12, watched: 11, windows: 26,
-      scansRunning: 1, frontPid: 627, dwellSeconds: 2, currentId: nil, committed: [])
+      pid: 7, trusted: false, log: "/tmp/events.log", apps: 12, windows: 26,
+      searching: true, frontPid: 627, dwellSeconds: 2, currentId: nil, committed: [])
     XCTAssertEqual(
       Cli.lines(status),
       """
       pid: 7
       accessibility permission: MISSING
       dwell: 2.0 s
-      apps: 12, 11 watched
+      apps: 12
       windows: 26
-      searches running: 1
+      still finding windows: yes
       app in front: pid 627
       current window: none
       order kept: none
@@ -102,8 +132,8 @@ final class CliTests: XCTestCase {
 
   func testStatusSaysWhenNoLogIsKept() throws {
     let status = Wire.Status(
-      pid: 7, trusted: true, log: nil, apps: 1, watched: 1, windows: 1,
-      scansRunning: 0, frontPid: nil, dwellSeconds: 0, currentId: nil, committed: [])
+      pid: 7, trusted: true, log: nil, apps: 1, windows: 1,
+      searching: false, frontPid: nil, dwellSeconds: 0, currentId: nil, committed: [])
     XCTAssertTrue(Cli.lines(status).hasSuffix("\nlog: off"))
     XCTAssertNil(try Wire.decode(Wire.ok(status: status)).status?.log)
   }

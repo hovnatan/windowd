@@ -1,11 +1,7 @@
 import Foundation
 import WindowdCore
 
-/// The command line's side of the message port: one request to the daemon
-/// that runs, its reply printed. Exit 0, or 1 with the reason on stderr.
 enum Client {
-  /// Seconds the daemon gets. A list waits 0.15 s on the apps at most, a
-  /// focus up to 1 s on a hung one.
   private static let timeout = 2.0
 
   static func run(_ request: Wire.Request, json: Bool) -> Never {
@@ -40,6 +36,9 @@ enum Client {
       case .status:
         guard let status = reply.status else { fail("the daemon's reply has no status") }
         print(Cli.lines(status))
+      case .surfaces:
+        guard let surfaces = reply.surfaces else { fail("the daemon's reply has no surfaces") }
+        print(Cli.table(surfaces))
       case .focus, .rescan:
         break
       }

@@ -1,9 +1,6 @@
 import Foundation
 import WindowdCore
 
-/// The dwelled order kept across restarts of the daemon:
-/// ~/Library/Application Support/windowd/mru.json, e.g.
-///   {"windowServerStart":1796221532,"committed":[37705,21300,14960]}
 /// Window ids start over with the WindowServer, which a logout or a crash of
 /// it restarts without a boot, so an order saved under another one names
 /// other windows and is left behind.
@@ -16,7 +13,6 @@ struct MruStore {
   let path: String
   let windowServerStart: Int
 
-  /// When the WindowServer process that runs now started, in seconds.
   private static func startOfWindowServer() -> Int {
     let starts: [Int]
     do {
@@ -69,7 +65,7 @@ struct MruStore {
   }
 }
 
-/// MruState with its clock and timer. Main thread only.
+@MainActor
 final class FocusTracker {
   /// After a window is brought forward the app in front before can stay in
   /// front this long, while a fullscreen Space slides in: what it reports
@@ -81,8 +77,8 @@ final class FocusTracker {
   private var timer: Timer?
   private var broughtForwardAt: Date?
 
-  init() {
-    state = MruState(committed: store.load(), dwellSeconds: ServeOptions.given.dwellSeconds)
+  init(dwellSeconds: Double) {
+    state = MruState(committed: store.load(), dwellSeconds: dwellSeconds)
     log("order loaded: \(state.committed.count) windows, dwell \(state.dwellSeconds) s")
   }
 
@@ -90,14 +86,11 @@ final class FocusTracker {
   var committed: [UInt32] { state.committed }
   var dwellSeconds: Double { state.dwellSeconds }
 
-  func hasHadFocus(_ id: UInt32) -> Bool { state.hasHadFocus(id) }
-
   var inGrace: Bool {
     guard let broughtForwardAt else { return false }
     return Date().timeIntervalSince(broughtForwardAt) < Self.focusGrace
   }
 
-  /// The window `id` has the focus, or none has.
   func focused(_ id: UInt32?, why: String) {
     let action = state.onFocus(id, now: Date().timeIntervalSinceReferenceDate)
     if action == .noop {
@@ -120,32 +113,32 @@ final class FocusTracker {
       log("focus \(id) (\(why)): dwell \(state.dwellSeconds) s")
       timer = Timer.scheduledTimer(withTimeInterval: state.dwellSeconds, repeats: false) {
         [weak self] _ in
-        guard let self else { return }
-        self.timer = nil
-        if self.state.commitDwell(id, now: Date().timeIntervalSinceReferenceDate) {
-          self.store.save(self.state.committed)
-          log("dwelled: \(id) leads the order of \(self.state.committed.count)")
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.timer = nil
+          if self.state.commitDwell(id, now: Date().timeIntervalSinceReferenceDate) {
+            self.store.save(self.state.committed)
+            log("dwelled: \(id) leads the order of \(self.state.committed.count)")
+          }
         }
       }
     }
   }
 
-  /// Something that is no listed window has the focus.
   func paused(why: String) {
     guard state.focusedAt != nil else { return }
     stopTimer()
     state.pauseDwell()
-    log("dwell paused (\(why)), current \(state.currentId.map(String.init) ?? "none")")
+    log("dwell paused (\(why)), current \(state.currentId.map { "\($0)" } ?? "none")")
   }
 
-  /// The daemon brought `id` forward itself: known before the app says so.
   func broughtForward(_ id: UInt32) {
     broughtForwardAt = Date()
     focused(id, why: "brought forward")
   }
 
-  func order(_ ids: [UInt32]) -> [UInt32] {
-    state.order(ids)
+  func order(rows: [[UInt32]]) -> [UInt32] {
+    state.order(rows: rows)
   }
 
   private func stopTimer() {
