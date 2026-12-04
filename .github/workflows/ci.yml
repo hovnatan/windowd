@@ -11,6 +11,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          # AltTab's source, which the package builds: Vendor/alt-tab-macos.
+          submodules: true
       - name: swift build
         run: swift --version && swift build
       - name: swift test
